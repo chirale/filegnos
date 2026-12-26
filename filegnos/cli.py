@@ -1,0 +1,216 @@
+"""Portable terminal entry point for the filesystem index prototype."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from pathlib import Path
+import sqlite3
+import sys
+import time
+
+from .ipc import IndexServer, request
+
+
+def _natural(value):
+    result = int(value)
+    if result < 0:
+        raise argparse.ArgumentTypeError("must be nonnegative")
+    return result
+
+
+def _interval(value):
+    result = float(value)
+    if not math.isfinite(result) or result < 1:
+        raise argparse.ArgumentTypeError("must be a finite number of at least 1 second")
+    return result
+
+
+def _safe(value):
+    """Prevent a stored filename or symbol from injecting terminal escapes."""
+    return "".join(character if character.isprintable() else repr(character)[1:-1]
+                   for character in str(value))
+
+
+def _json(value):
+    print(json.dumps(value, ensure_ascii=True, indent=2))
+
+
+def _size(value):
+    if value is None:
+        return "?"
+    number = float(value)
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB", "PiB"):
+        if abs(number) < 1024 or unit == "PiB":
+            return f"{number:.1f} {unit}"
+        number /= 1024
+
+
+def _rows(rows):
+    for number, row in enumerate(rows, 1):
+        suffix = "/" if row["kind"] == "directory" else ""
+        size = row.get("tree_size", row.get("size", 0))
+        print(f"{number:>3}  {_size(size):>12}  {_safe(row.get('category', 'unknown')):<18} "
+              f"{_safe(row['name'])}{suffix}")
+
+
+def _browse(index, path):
+    current = str(Path(path).absolute())
+    offset = 0
+    while True:
+        node = index.get(current)
+        print(f"\nFilegnos | {_safe(current)}")
+        print("Saved index; changes appear after scan. Logical sizes may include hard links.")
+        if node is None:
+            print("Path is not indexed. Run scan first.")
+            return 2
+        if node["kind"] != "directory":
+            _json(node)
+            current, offset = node["parent"], 0
+            continue
+        rows = index.children(current, limit=30, offset=offset)
+        _rows(rows)
+        print(f"Page {offset // 30 + 1}; enter number, u=up, n/p=page, i=inspect, "
+              "e=enrich 25 files, s=status, q=quit")
+        try:
+            answer = input("> ").strip().lower()
+        except EOFError:
+            return 0
+        if answer == "q":
+            return 0
+        if answer == "u":
+            parent = node.get("parent")
+            if parent and index.get(parent):
+                current, offset = parent, 0
+        elif answer == "n":
+            if len(rows) == 30:
+                offset += 30
+        elif answer == "p":
+            offset = max(0, offset - 30)
+        elif answer == "i":
+            _json(node)
+        elif answer == "e":
+            index.prioritize(current)
+            _json(index.enrich(limit=25))
+        elif answer == "s":
+            _json(index.status())
+        elif answer.isdigit() and 1 <= int(answer) <= len(rows):
+            selected = rows[int(answer) - 1]
+            if selected["kind"] == "directory":
+                current, offset = selected["path"], 0
+            else:
+                _json(index.get(selected["path"]))
+
+
+def parser():
+    result = argparse.ArgumentParser(prog="filegnos", description="Persistent, local semantic filesystem index")
+    result.add_argument("--db", default=".filegnos/index.sqlite", help="SQLite checkpoint path")
+    sub = result.add_subparsers(dest="command", required=True)
+    scan = sub.add_parser("scan", help="Reconcile filesystem metadata with the saved checkpoint")
+    scan.add_argument("root")
+    scan.add_argument("--changed", action="append", metavar="PATH", help="Restrict reconciliation to changed paths")
+    scan.add_argument("--enrich", type=_natural, default=100, metavar="N", help="Bounded semantic work after metadata scan")
+    enrich = sub.add_parser("enrich", help="Process pending semantic work, newest paths first")
+    enrich.add_argument("--limit", type=_natural, default=100)
+    enrich.add_argument("--max-bytes", type=_natural, default=262144)
+    enrich.add_argument("--retry", action="store_true", help="Retry files previously skipped or failed")
+    sub.add_parser("status", help="Coverage, pending work and checkpoint status")
+    tree = sub.add_parser("tree", help="Show one directory ordered by logical byte size")
+    tree.add_argument("path")
+    tree.add_argument("--limit", type=_natural, default=100)
+    tree.add_argument("--offset", type=_natural, default=0)
+    find = sub.add_parser("find", help="Search saved paths and categories")
+    find.add_argument("query", nargs="?", default="")
+    find.add_argument("--category")
+    find.add_argument("--limit", type=_natural, default=100)
+    find.add_argument("--offset", type=_natural, default=0)
+    inspect = sub.add_parser("inspect", help="Inspect metadata, evidence and symbols")
+    inspect.add_argument("path")
+    relations = sub.add_parser("relations", help="Inspect statically observed relationships")
+    relations.add_argument("path")
+    relations.add_argument("--limit", type=_natural, default=100)
+    relations.add_argument("--offset", type=_natural, default=0)
+    context = sub.add_parser("map", help="Compact evidence and symbol map within a UTF-8 byte budget")
+    context.add_argument("path")
+    context.add_argument("--max-bytes", type=_natural, default=8192)
+    context.add_argument("--limit", type=_natural, default=100)
+    browse = sub.add_parser("browse", help="Navigate the saved index interactively in the terminal")
+    browse.add_argument("path")
+    serve = sub.add_parser("serve", help="Expose a read-only local Unix socket API")
+    serve.add_argument("--socket", default=".filegnos/run/index.sock")
+    serve.add_argument("--datagram", action="store_true", help="Also try SOCK_DGRAM at SOCKET.dgram")
+    serve.add_argument("--enrich-batch", type=_natural, default=10,
+                       help="Pending files processed per idle tick; 0 disables enrichment")
+    serve.add_argument("--watch", action="append", metavar="ROOT",
+                       help="Poll this root for metadata changes (repeatable, full O(N) walks)")
+    serve.add_argument("--interval", type=_interval, default=30.0,
+                       help="Seconds between polling passes; queries pause during each scan")
+    rpc = sub.add_parser("request", help="Send a JSON-RPC stream request")
+    rpc.add_argument("--socket", default=".filegnos/run/index.sock")
+    rpc.add_argument("json", help="A JSON-RPC 2.0 request object (include id for a response)")
+    return result
+
+
+def main(argv=None):
+    args = parser().parse_args(argv)
+    try:
+        if args.command == "request":
+            response = request(args.socket, json.loads(args.json))
+            _json(response)
+            return 1 if isinstance(response, dict) and "error" in response else 0
+        from .core import Index
+        with Index(args.db) as index:
+            if args.command == "scan":
+                result = index.scan(args.root, paths=args.changed)
+                if args.enrich:
+                    result["enrichment"] = index.enrich(limit=args.enrich)
+                _json(result)
+            elif args.command == "enrich":
+                _json(index.enrich(limit=args.limit, max_bytes=args.max_bytes, retry=args.retry))
+            elif args.command == "status":
+                _json(index.status())
+            elif args.command == "tree":
+                if index.get(args.path) is None:
+                    raise ValueError("Path is not indexed; run scan first")
+                print(f"Saved index: {_safe(Path(args.path).absolute())}")
+                _rows(index.children(args.path, limit=args.limit, offset=args.offset))
+            elif args.command == "find":
+                _json(index.search(args.query, category=args.category, limit=args.limit, offset=args.offset))
+            elif args.command == "inspect":
+                _json(index.get(args.path))
+            elif args.command == "relations":
+                _json(index.relations(args.path, limit=args.limit, offset=args.offset))
+            elif args.command == "map":
+                result = index.context(args.path, max_bytes=args.max_bytes, limit=args.limit)
+                sys.stdout.write(json.dumps(result, ensure_ascii=True, separators=(",", ":")))
+            elif args.command == "browse":
+                return _browse(index, args.path)
+            elif args.command == "serve":
+                for root in args.watch or []:
+                    result = index.scan(root)
+                    print(json.dumps({"watch_scan": result}, ensure_ascii=True), file=sys.stderr)
+                with IndexServer(index, args.socket, datagram=args.datagram) as server:
+                    _json(server.capabilities())
+                    sys.stdout.flush()
+                    next_enrichment = time.monotonic() + 1.0
+                    next_scan = time.monotonic() + args.interval
+                    while True:
+                        server.serve_once()
+                        if args.watch and time.monotonic() >= next_scan:
+                            for root in args.watch:
+                                try:
+                                    result = index.scan(root)
+                                    print(json.dumps({"watch_scan": result}, ensure_ascii=True), file=sys.stderr)
+                                except (OSError, ValueError, sqlite3.Error) as exc:
+                                    print(f"filegnos watch: {_safe(exc)}", file=sys.stderr)
+                            next_scan = time.monotonic() + args.interval
+                        if args.enrich_batch and time.monotonic() >= next_enrichment:
+                            index.enrich(limit=args.enrich_batch)
+                            next_enrichment = time.monotonic() + 1.0
+        return 0
+    except KeyboardInterrupt:
+        return 130
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        print(f"filegnos: {_safe(exc)}", file=sys.stderr)
+        return 2

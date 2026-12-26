@@ -1,0 +1,100 @@
+{
+  "environment": {
+    "python": "3.14.11",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "cpu_count": 12
+  },
+  "fixture": {
+    "files": 10000,
+    "directories": 101,
+    "kind": "small Python source files"
+  },
+  "conditions": "Files just created; warm OS cache, no cache flush. Single run, no competitor comparison.",
+  "initial_metadata": {
+    "seconds": 3.627753,
+    "stats": {
+      "added": 10101,
+      "changed": 0,
+      "unchanged": 0,
+      "deleted": 0,
+      "enumerated": 10100,
+      "directories": 101,
+      "errors": [],
+      "backend": "scandir",
+      "mode": "full",
+      "generation": 1,
+      "seconds": 3.562297,
+      "content_reads": 0
+    }
+  },
+  "initial_enrichment": {
+    "seconds": 24.652015,
+    "processed": 10000,
+    "bytes_read": 507780,
+    "ready": 10000,
+    "skipped": 0,
+    "error": 0,
+    "stale": 0
+  },
+  "unchanged_metadata": {
+    "seconds": 3.79055,
+    "stats": {
+      "added": 0,
+      "changed": 0,
+      "unchanged": 10101,
+      "deleted": 0,
+      "enumerated": 10100,
+      "directories": 101,
+      "errors": [],
+      "backend": "scandir",
+      "mode": "full",
+      "generation": 2,
+      "seconds": 3.64712,
+      "content_reads": 0
+    }
+  },
+  "unchanged_enrichment": {
+    "seconds": 9.1e-05,
+    "processed": 0,
+    "bytes_read": 0,
+    "ready": 0,
+    "skipped": 0,
+    "error": 0,
+    "stale": 0
+  },
+  "targeted_metadata": {
+    "seconds": 0.384435,
+    "stats": {
+      "added": 0,
+      "changed": 10,
+      "unchanged": 1000,
+      "deleted": 0,
+      "enumerated": 1000,
+      "directories": 10,
+      "errors": [],
+      "backend": "scandir",
+      "mode": "targeted",
+      "generation": 3,
+      "seconds": 0.378397,
+      "content_reads": 0
+    }
+  },
+  "targeted_enrichment": {
+    "seconds": 0.036114,
+    "processed": 10,
+    "bytes_read": 510,
+    "ready": 10,
+    "skipped": 0,
+    "error": 0,
+    "stale": 0
+  },
+  "children_query_ms": {
+    "samples": 100,
+    "p50": 0.949,
+    "p95": 1.563
+  },
+  "reopen_and_first_query_seconds": 0.007494,
+  "database_bytes": 23126016,
+  "final_nodes": 10101
+}

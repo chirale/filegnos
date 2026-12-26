@@ -1,0 +1,206 @@
+"""Exercise the local wire protocol against actual Unix sockets."""
+
+import json
+import os
+from pathlib import Path
+import socket
+import tempfile
+import threading
+import unittest
+
+from filegnos.ipc import IndexServer, MAX_FRAME, request, unix_available, unix_socket, unix_connect
+
+
+class FakeIndex:
+    def status(self):
+        return {"nodes": 42, "coverage": "checkpoint"}
+
+    def get(self, path):
+        return {"path": path}
+
+    def search(self, query="", category=None, limit=100, offset=0):
+        return [{"path": query, "category": category}][offset:offset + limit]
+
+    def children(self, path, limit=100, offset=0):
+        return [{"path": path}][offset:offset + limit]
+
+    def relations(self, path, limit=100, offset=0):
+        return []
+
+
+class ProtocolTests(unittest.TestCase):
+    def setUp(self):
+        self.server = IndexServer(FakeIndex(), "unused.sock")
+        self.addCleanup(self.server.close)
+
+    def rpc(self, method, params=None):
+        message = {"jsonrpc": "2.0", "id": 9, "method": method}
+        if params is not None:
+            message["params"] = params
+        return json.loads(self.server.handle(json.dumps(message).encode()))
+
+    def test_roundtrip(self):
+        self.assertEqual(self.rpc("status")["result"]["nodes"], 42)
+        self.assertEqual(self.rpc("search", {"query": "weights", "category": "model"})["result"],
+                         [{"path": "weights", "category": "model"}])
+        self.assertEqual(self.rpc("children", {"path": "root", "offset": 1})["result"], [])
+
+    def test_invalid_requests(self):
+        for raw, code in ((b"{broken}", -32700), (b"x" * (MAX_FRAME + 1), -32600),
+                          (b"[]", -32600), (b'{"x": NaN}', -32700),
+                          (b'{"jsonrpc":"2.0","id":true,"method":"status"}', -32600)):
+            with self.subTest(raw=raw[:40]):
+                self.assertEqual(json.loads(self.server.handle(raw))["error"]["code"], code)
+        self.assertEqual(self.rpc("scan")["error"]["code"], -32601)
+
+    def test_parameter_bounds(self):
+        for params in ({"limit": 0}, {"limit": 201}, {"offset": -1}, {"limit": True}, {"limit": "100"},
+                       {"query": "x" * 4097}, {"category": []}, {"unknown": 1}):
+            self.assertEqual(self.rpc("search", params)["error"]["code"], -32602)
+        self.assertEqual(self.rpc("get", {})["error"]["code"], -32602)
+        self.assertEqual(self.rpc("context", {"path": "root", "limit": 0})["error"]["code"], -32602)
+
+    def test_notifications(self):
+        self.assertIsNone(self.server.handle(b'{"jsonrpc":"2.0","method":"status"}'))
+
+    def test_bounded_response_and_id(self):
+        encoded = self.server._encode({"jsonrpc": "2.0", "id": 9, "result": "x" * MAX_FRAME})
+        self.assertLessEqual(len(encoded), MAX_FRAME)
+        self.assertEqual(json.loads(encoded)["error"]["code"], -32001)
+        huge_id = json.dumps({"jsonrpc": "2.0", "id": "x" * 60000, "method": "status"}).encode()
+        self.assertLess(len(self.server.handle(huge_id)), 1024)
+
+
+@unittest.skipUnless(unix_available(), "AF_UNIX unavailable")
+class IPCTests(unittest.TestCase):
+    def setUp(self):
+        # Some Windows test runners give TMP a path longer than sockaddr_un.
+        self.directory = tempfile.TemporaryDirectory(prefix=".fg-", dir=Path(__file__).parent)
+        self.addCleanup(self.directory.cleanup)
+        self.path = Path(self.directory.name) / "i.sock"
+        self.server = IndexServer(FakeIndex(), self.path, datagram=True, timeout=0.25)
+        try:
+            self.server.start()
+        except OSError as exc:
+            self.skipTest(f"AF_UNIX stream unavailable: {exc}")
+        self.addCleanup(self.server.close)
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self.server.serve_forever, args=(self.stop,), daemon=True)
+        self.thread.start()
+        self.addCleanup(self._stop)
+
+    def _stop(self):
+        self.stop.set()
+        self.thread.join(3)
+        self.assertFalse(self.thread.is_alive())
+
+    def rpc(self, method, params=None):
+        message = {"jsonrpc": "2.0", "id": 9, "method": method}
+        if params is not None:
+            message["params"] = params
+        return request(self.path, message)
+
+    def test_roundtrip_and_pagination(self):
+        result = self.rpc("status")
+        self.assertEqual(result["id"], 9)
+        self.assertEqual(result["result"]["nodes"], 42)
+        self.assertEqual(self.rpc("children", {"path": "root", "offset": 1})["result"], [])
+        self.assertEqual(self.rpc("get", {"path": "root"})["result"], {"path": "root"})
+        self.assertTrue(self.rpc("capabilities")["result"]["read_only"])
+
+    def test_real_index_search_get_and_relations(self):
+        from filegnos.core import Index
+        source = Path(self.directory.name) / "project"
+        source.mkdir()
+        module = source / "example.py"
+        module.write_text("import json\n\ndef parse(value):\n    return json.loads(value)\n", encoding="utf-8")
+        with Index(Path(self.directory.name) / "index.sqlite") as index:
+            index.scan(source)
+            index.enrich(limit=10)
+            self.server.index = index
+            try:
+                result = self.rpc("search", {"query": "example.py"})["result"]
+                self.assertEqual(len(result), 1)
+                node = self.rpc("get", {"path": str(module)})["result"]
+                self.assertEqual(node["category"], "source")
+                self.assertEqual(node["semantic_status"], "ready")
+                relations = self.rpc("relations", {"path": str(module)})["result"]
+                self.assertTrue(any("json" in str(edge) for edge in relations))
+                context = self.rpc("context", {"path": str(source), "max_bytes": 8192})["result"]
+                self.assertIn("parse", json.dumps(context))
+                self.assertLessEqual(len(json.dumps(context, ensure_ascii=True,
+                                                   separators=(",", ":")).encode()), 8192)
+            finally:
+                self.server.index = FakeIndex()
+
+    def test_invalid_method_and_parameters(self):
+        self.assertEqual(self.rpc("scan")["error"]["code"], -32601)
+        self.assertEqual(self.rpc("search", {"limit": 201})["error"]["code"], -32602)
+        self.assertEqual(self.rpc("search", {"limit": True})["error"]["code"], -32602)
+        self.assertEqual(self.rpc("search", {"offset": -1})["error"]["code"], -32602)
+        self.assertEqual(self.rpc("get", {})["error"]["code"], -32602)
+
+    def test_malformed_and_oversized_wire_input(self):
+        for data, code in ((b"{broken}\n", -32700), (b"x" * (MAX_FRAME + 1), -32600),
+                           (b'{"jsonrpc":"2.0","id":1,"method":"status"}', -32600)):
+            with self.subTest(length=len(data), code=code):
+                with unix_socket() as sock:
+                    sock.settimeout(3)
+                    unix_connect(sock, self.path)
+                    sock.sendall(data)
+                    sock.shutdown(socket.SHUT_WR)
+                    received = sock.recv(MAX_FRAME)
+                self.assertEqual(json.loads(received)["error"]["code"], code)
+        self.assertEqual(self.rpc("status")["result"]["nodes"], 42)
+
+    def test_notifications_and_invalid_json_values(self):
+        self.assertIsNone(self.server.handle(b'{"jsonrpc":"2.0","method":"status"}'))
+        for raw in (b"[]", b'{"jsonrpc":"2.0","id":true,"method":"status"}'):
+            self.assertEqual(json.loads(self.server.handle(raw))["error"]["code"], -32600)
+        self.assertEqual(json.loads(self.server.handle(b'{"x": NaN}'))["error"]["code"], -32700)
+
+    def test_existing_endpoint_is_never_removed(self):
+        collision = IndexServer(FakeIndex(), self.path)
+        with self.assertRaises(FileExistsError):
+            collision.start()
+        self.assertTrue(self.path.exists())
+        self.assertEqual(self.rpc("status")["result"]["nodes"], 42)
+        ordinary = Path(self.directory.name) / "ordinary.txt"
+        ordinary.write_text("keep", encoding="utf-8")
+        collision = IndexServer(FakeIndex(), ordinary)
+        with self.assertRaises(FileExistsError):
+            collision.start()
+        self.assertEqual(ordinary.read_text(encoding="utf-8"), "keep")
+
+    def test_large_response_has_bounded_error(self):
+        encoded = self.server._encode({"jsonrpc": "2.0", "id": 9, "result": "x" * MAX_FRAME})
+        self.assertLessEqual(len(encoded), MAX_FRAME)
+        self.assertEqual(json.loads(encoded)["error"]["code"], -32001)
+
+    def test_datagram_when_supported(self):
+        caps = self.server.capabilities()
+        if not caps["transports"]["datagram"]:
+            self.assertIsNotNone(caps["datagram_error"])
+            self.skipTest("AF_UNIX datagram unavailable on this operating system")
+        client_path = Path(self.directory.name) / "client.sock"
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(3)
+            sock.bind(str(client_path))
+            try:
+                sock.sendto(b'{"jsonrpc":"2.0","id":1,"method":"status"}', caps["datagram_socket"])
+                data = sock.recv(MAX_FRAME)
+                self.assertEqual(json.loads(data)["result"]["nodes"], 42)
+            finally:
+                client_path.unlink(missing_ok=True)
+
+    @unittest.skipIf(os.name == "nt", "POSIX permissions only")
+    def test_shared_socket_parent_is_rejected(self):
+        shared = Path(self.directory.name) / "shared"
+        shared.mkdir(mode=0o755)
+        shared.chmod(0o755)
+        with self.assertRaises(PermissionError):
+            IndexServer(FakeIndex(), shared / "sock").start()
+
+
+if __name__ == "__main__":
+    unittest.main()
