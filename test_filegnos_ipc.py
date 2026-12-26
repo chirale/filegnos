@@ -144,15 +144,24 @@ class IPCTests(unittest.TestCase):
         self.assertEqual(self.rpc("get", {})["error"]["code"], -32602)
 
     def test_malformed_and_oversized_wire_input(self):
-        for data, code in ((b"{broken}\n", -32700), (b"x" * (MAX_FRAME + 1), -32600),
-                           (b'{"jsonrpc":"2.0","id":1,"method":"status"}', -32600)):
+        for data, code, send_eof in (
+                (b"{broken}\n", -32700, False),
+                (b"x" * (MAX_FRAME + 1), -32600, False),
+                (b'{"jsonrpc":"2.0","id":1,"method":"status"}', -32600, True)):
             with self.subTest(length=len(data), code=code):
                 with unix_socket() as sock:
                     sock.settimeout(3)
                     unix_connect(sock, self.path)
                     sock.sendall(data)
-                    sock.shutdown(socket.SHUT_WR)
-                    received = sock.recv(MAX_FRAME)
+                    # Only the unterminated frame needs EOF. For complete or
+                    # oversized frames the server may already have closed;
+                    # shutdown then races with it and can fail on macOS.
+                    if send_eof:
+                        sock.shutdown(socket.SHUT_WR)
+                    with sock.makefile("rb") as stream:
+                        received = stream.readline(MAX_FRAME + 1)
+                self.assertLessEqual(len(received), MAX_FRAME)
+                self.assertTrue(received.endswith(b"\n"))
                 self.assertEqual(json.loads(received)["error"]["code"], code)
         self.assertEqual(self.rpc("status")["result"]["nodes"], 42)
 

@@ -96,3 +96,11 @@ e agli artefatti ancora disponibili nell'esecuzione collegata.
 
 Questi risultati verificano la suite su tali runner e versioni, senza estendere
 le conclusioni a tutti i filesystem o a ogni possibile modifica concorrente.
+
+La [seconda esecuzione](https://github.com/chirale/filegnos/actions/runs/52004965010)
+ha rilevato un errore intermittente nel client del test di framing su macOS 3.11:
+`shutdown(SHUT_WR)` poteva arrivare dopo la risposta e la chiusura del server,
+sollevando `ENOTCONN`. Il test ora invia EOF soltanto per la richiesta senza
+newline, che ne ha bisogno, e legge la risposta fino alla newline entro il
+limite del protocollo. Le verifiche sui tre input e sui codici di errore restano
+attive; il server non richiedeva modifiche.

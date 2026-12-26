@@ -86,6 +86,13 @@ versions; real symlinks worked on the hosted Windows runners. Every job passed
 the 100-file benchmark smoke and uploaded its reports. See [validation.md](validation.md)
 for exact Python versions and scope. No CI fixes were needed for this run.
 
+A subsequent run exposed an intermittent macOS framing-test client error:
+unconditional `shutdown(SHUT_WR)` could race with the server closing a complete
+or oversized request. The test now sends EOF only for the unterminated request
+and reads a bounded complete response line. All protocol assertions remain;
+the production server was unchanged. See [validation.md](validation.md) for the
+failed run and diagnosis; inspect CI for the latest commit after this fix.
+
 For the historical fixture size:
 
 ```sh
