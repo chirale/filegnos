@@ -66,7 +66,33 @@ Superato anche lo smoke benchmark con 100 file, senza riletture di contenuto
 nel giro invariato. I report di questa esecuzione sono locali sotto `.filegnos/`;
 non sono risultati di GitHub Actions.
 
-Le esecuzioni native Linux e macOS della nuova matrice restano da raccogliere.
 Il tentativo locale con Debian WSL non ha avviato Linux perché la virtualizzazione
 non è abilitata sul computer (`HCS_E_HYPERV_NOT_INSTALLED`). Questa limitazione
 non è un risultato della suite Linux.
+
+## Verifica su GitHub Actions
+
+L'[esecuzione del 26 dicembre 2026](https://github.com/chirale/filegnos/actions/runs/52004180739)
+verifica il commit `f7a3fa2` su runner nativi Linux, macOS e Windows. I risultati
+locali sopra restano distinti da quelli della CI. Le capacità POSIX, compresi
+datagrammi Unix, permessi reali e symlink, sono state verificate su Linux e macOS;
+i runner Windows hanno verificato anche i symlink che il computer locale non
+poteva creare. Tutti e sei i job sono terminati con successo:
+
+| Runner | Python effettivo | Test superati | Test esclusi | Benchmark 100 file |
+|---|---|---:|---:|---|
+| Linux | 3.11.18 | 73 | 0 | Superato |
+| Linux | 3.14.11 | 73 | 0 | Superato |
+| macOS ARM64 | 3.11.9 | 73 | 0 | Superato |
+| macOS ARM64 | 3.14.11 | 73 | 0 | Superato |
+| Windows | 3.11.9 | 69 | 4 | Superato |
+| Windows | 3.14.11 | 69 | 4 | Superato |
+
+Le quattro esclusioni Windows riguardano il datagramma Unix non supportato e
+tre test POSIX. Nessuna capacità obbligatoria è stata saltata. Ogni job ha
+pubblicato l'artefatto `validation-<runner>-python-<versione>` con i report dei
+test e del benchmark; per i limiti di conservazione, fare riferimento ai log
+e agli artefatti ancora disponibili nell'esecuzione collegata.
+
+Questi risultati verificano la suite su tali runner e versioni, senza estendere
+le conclusioni a tutti i filesystem o a ogni possibile modifica concorrente.
