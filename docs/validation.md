@@ -1,0 +1,72 @@
+# Verifica multipiattaforma
+
+La suite usa solo la libreria standard di Python. Il workflow
+[`tests.yml`](../.github/workflows/tests.yml) configura Linux, macOS e Windows
+con Python 3.11 e 3.14, su push, pull request e avvio manuale. Ogni job esegue
+la suite e un benchmark funzionale con 100 file, quindi conserva i due report
+JSON per 14 giorni, anche se il controllo dei test fallisce. Se la suite fallisce,
+il benchmark non viene eseguito. La configurazione non dimostra che un runner
+abbia già completato i controlli: servono i risultati della sua esecuzione.
+
+## Esecuzione locale
+
+```sh
+python -B -m unittest discover -v -p 'test_filegnos*.py'
+python -B tools/check_filegnos.py --output .filegnos/test-report.json
+python -B tools/check_filegnos.py --require-platform-capabilities
+python -B tools/benchmark_filegnos.py --files 100 --output .filegnos/benchmark-smoke.json
+```
+
+I primi due comandi consentono gli skip motivati. Il terzo è il controllo CI:
+restituisce un codice diverso da zero se fallisce un test, la suite è vuota,
+oppure una capacità richiesta non è verificata. Per richiedere capacità singole:
+
+```sh
+python -B tools/check_filegnos.py --require unix_stream --require unix_datagram
+```
+
+| Capacità | Evidenza richiesta | Linux/macOS | Windows |
+|---|---|---|---|
+| `unix_stream` | Richieste reali, framing, query SQLite e mappa di contesto | Obbligatoria | Obbligatoria |
+| `unix_datagram` | Scambio reale, JSON malformato e metodo vietato | Obbligatoria | Rilevata |
+| `posix_permissions` | Directory illeggibile reale, conservazione del checkpoint, directory socket privata e modi dei socket | Obbligatoria | Non applicabile |
+| `symlinks` | Link reali a file e directory, senza lettura o attraversamento del target | Obbligatoria | Rilevata secondo i privilegi |
+| `hardlinks` | Link reale e distinzione tra byte apparenti e unici | Obbligatoria | Obbligatoria |
+| `filesystem_races` | Modifica durante lettura, sostituzione prima dell'apertura e scomparsa prima dell'analisi | Obbligatoria | Obbligatoria |
+
+Il report contiene ambiente, versione SQLite, conteggi, esiti dei test, motivi
+degli skip e test che giustificano ciascuna capacità. `verified: true` richiede
+il successo di tutti i test associati: un test rinominato, rimosso o saltato non
+vale come verifica. Le simulazioni di reparse point e degli errori di enumerazione
+restano nella suite, ma non sostituiscono le prove con link e permessi reali.
+Le modifiche concorrenti sono provocate in punti deterministici dell'I/O, senza
+affidarsi a ritardi casuali; non costituiscono una prova contro tutte le race
+possibili o filesystem ostili.
+
+Su POSIX eseguire il controllo rigoroso con un utente ordinario: un processo
+che può leggere directory con modo `000` salta la prova dei permessi e non
+verifica quella capacità. I socket usano una directory temporanea privata e
+breve sotto `/tmp`; i percorsi delle fixture vengono risolti per evitare gli
+alias di sistema nelle directory temporanee macOS. Su Windows i socket usano
+una directory temporanea nel checkout, che deve quindi avere un percorso breve.
+
+Un sandbox che nega bind locali o creazione di link deve produrre capacità non
+verificate. Non interpretare `OK (skipped=...)` come conferma del trasporto.
+I report locali sotto `.filegnos/` sono esclusi da Git; non sostituire il benchmark
+storico con uno smoke test.
+
+## Stato della verifica iniziale
+
+Nella ripresa del 26 dicembre 2026 la suite aggiornata ha eseguito **73 test su
+Windows con CPython 3.13.4: 67 superati e 6 esclusi**, con controllo rigoroso
+superato. Verificati stream reali (anche con SQLite), hard link e cambiamenti
+del filesystem. I sei esclusi sono due prove di symlink senza privilegi,
+datagrammi Unix non disponibili e tre prove riservate ai permessi POSIX.
+Superato anche lo smoke benchmark con 100 file, senza riletture di contenuto
+nel giro invariato. I report di questa esecuzione sono locali sotto `.filegnos/`;
+non sono risultati di GitHub Actions.
+
+Le esecuzioni native Linux e macOS della nuova matrice restano da raccogliere.
+Il tentativo locale con Debian WSL non ha avviato Linux perché la virtualizzazione
+non è abilitata sul computer (`HCS_E_HYPERV_NOT_INSTALLED`). Questa limitazione
+non è un risultato della suite Linux.

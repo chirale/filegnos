@@ -29,6 +29,9 @@ The default database is `.filegnos/index.sqlite`, relative to the process workin
 | `test_filegnos_semantic.py` | Classification evidence, bounded reads, formats, parsing and no-follow behavior |
 | `test_filegnos_ipc.py` | Protocol limits and real socket/SQLite round trips where the platform permits them |
 | `tools/benchmark_filegnos.py` | Reproducible temporary fixture and warm-cache benchmark with correctness assertions |
+| `tools/check_filegnos.py` | Full-suite runner, JSON evidence and required platform capability checks |
+| `test_filegnos_validation.py` | Skip, missing-test, subtest and cleanup-failure handling in capability reports |
+| `.github/workflows/tests.yml` | Linux/macOS/Windows jobs on Python 3.11 and 3.14 with result artifacts |
 
 ## Current contract
 
@@ -55,6 +58,26 @@ Run the full test command above after changes. For a small functional benchmark 
 python -B tools/benchmark_filegnos.py --files 100 --output .filegnos/benchmark-smoke.json
 ```
 
+For measured capability coverage, run:
+
+```sh
+python -B tools/check_filegnos.py --require-platform-capabilities --output .filegnos/test-report.json
+```
+
+The runner discovers the same full suite and fails if a required capability is
+skipped or missing. All platforms require real stream sockets, hardlinks and
+deterministic filesystem-change tests. POSIX also requires datagrams, real
+permission checks and symlinks. The CI matrix and report format are documented
+in [validation.md](validation.md). Linux/macOS CI runs still need to be collected;
+the local WSL attempt could not start because virtualization was unavailable.
+
+Latest local validation (2026-12-26): Windows / CPython 3.13.4, 73 tests,
+67 passed and 6 skipped (two symlink privilege checks, datagrams unavailable,
+three POSIX permission checks). The strict Windows capability check and the
+100-file benchmark smoke both passed. The sandbox run also confirmed that
+denied socket/link operations make strict validation fail with a saved report.
+These are local results, not completed GitHub Actions jobs.
+
 For the historical fixture size:
 
 ```sh
@@ -65,7 +88,7 @@ The checked-in `docs/benchmark.json` is the original warm-cache Windows run: 10,
 
 ## Suggested next priorities
 
-1. Establish Linux/macOS test runs and measured capability coverage, especially datagrams, POSIX permissions, symlinks and filesystem races.
+1. Run the new Linux/macOS/Windows CI matrix and inspect its capability artifacts, especially datagrams, POSIX permissions, symlinks and filesystem races. The workflow and strict reporter are implemented; native Linux/macOS results remain unverified.
 2. Define a native-backend interface and journal/cursor recovery contract before adding NTFS USN or other event sources. Overflow, journal replacement and missed events must force reconciliation.
 3. Keep serving the last committed checkpoint while background work runs; add generation-aware pagination and progressive bootstrap coverage.
 4. Measure larger catalogs, memory and cold-cache behavior before optimizing the storage layout or moving hot paths into native code.

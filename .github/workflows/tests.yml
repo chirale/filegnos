@@ -1,0 +1,42 @@
+name: Tests and platform capabilities
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ['3.11', '3.14']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Test and require platform capabilities
+        run: python -B tools/check_filegnos.py --require-platform-capabilities --output .filegnos/test-report.json
+      - name: Benchmark smoke test
+        run: python -B tools/benchmark_filegnos.py --files 100 --output .filegnos/benchmark-smoke.json
+      - name: Upload measured results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: validation-${{ matrix.os }}-python-${{ matrix.python }}
+          path: |
+            .filegnos/test-report.json
+            .filegnos/benchmark-smoke.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14

@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import stat
 import tempfile
 import threading
 import unittest
@@ -74,16 +75,18 @@ class ProtocolTests(unittest.TestCase):
 @unittest.skipUnless(unix_available(), "AF_UNIX unavailable")
 class IPCTests(unittest.TestCase):
     def setUp(self):
-        # Some Windows test runners give TMP a path longer than sockaddr_un.
-        self.directory = tempfile.TemporaryDirectory(prefix=".fg-", dir=Path(__file__).parent)
+        # Keep sockaddr_un paths short. On POSIX use a native temporary tree,
+        # including when the checkout is on a Windows mount under WSL.
+        base = Path(__file__).resolve().parent if os.name == "nt" else Path("/tmp").resolve()
+        self.directory = tempfile.TemporaryDirectory(prefix=".fg-", dir=base)
         self.addCleanup(self.directory.cleanup)
         self.path = Path(self.directory.name) / "i.sock"
         self.server = IndexServer(FakeIndex(), self.path, datagram=True, timeout=0.25)
+        self.addCleanup(self.server.close)
         try:
             self.server.start()
         except OSError as exc:
             self.skipTest(f"AF_UNIX stream unavailable: {exc}")
-        self.addCleanup(self.server.close)
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self.server.serve_forever, args=(self.stop,), daemon=True)
         self.thread.start()
@@ -181,7 +184,7 @@ class IPCTests(unittest.TestCase):
         caps = self.server.capabilities()
         if not caps["transports"]["datagram"]:
             self.assertIsNotNone(caps["datagram_error"])
-            self.skipTest("AF_UNIX datagram unavailable on this operating system")
+            self.skipTest(f"AF_UNIX datagram unavailable: {caps['datagram_error']}")
         client_path = Path(self.directory.name) / "client.sock"
         with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
             sock.settimeout(3)
@@ -190,16 +193,30 @@ class IPCTests(unittest.TestCase):
                 sock.sendto(b'{"jsonrpc":"2.0","id":1,"method":"status"}', caps["datagram_socket"])
                 data = sock.recv(MAX_FRAME)
                 self.assertEqual(json.loads(data)["result"]["nodes"], 42)
+                sock.sendto(b"{broken}", caps["datagram_socket"])
+                self.assertEqual(json.loads(sock.recv(MAX_FRAME))["error"]["code"], -32700)
+                sock.sendto(b'{"jsonrpc":"2.0","id":2,"method":"scan"}', caps["datagram_socket"])
+                self.assertEqual(json.loads(sock.recv(MAX_FRAME))["error"]["code"], -32601)
             finally:
                 client_path.unlink(missing_ok=True)
+
+    @unittest.skipIf(os.name == "nt", "POSIX permissions only")
+    def test_socket_permissions_are_private(self):
+        self.assertEqual(stat.S_IMODE(self.path.parent.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+        caps = self.server.capabilities()
+        if caps["transports"]["datagram"]:
+            self.assertEqual(stat.S_IMODE(Path(caps["datagram_socket"]).stat().st_mode), 0o600)
 
     @unittest.skipIf(os.name == "nt", "POSIX permissions only")
     def test_shared_socket_parent_is_rejected(self):
         shared = Path(self.directory.name) / "shared"
         shared.mkdir(mode=0o755)
         shared.chmod(0o755)
+        server = IndexServer(FakeIndex(), shared / "sock")
+        self.addCleanup(server.close)
         with self.assertRaises(PermissionError):
-            IndexServer(FakeIndex(), shared / "sock").start()
+            server.start()
 
 
 if __name__ == "__main__":

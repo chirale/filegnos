@@ -18,7 +18,9 @@ class CoreTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.home = Path(self.temp.name)
+        # macOS temp roots can contain /var -> /private/var; the fixture itself
+        # must have real ancestors so no-follow tests exercise their own links.
+        self.home = Path(self.temp.name).resolve()
         self.root = self.home / "root"
         self.root.mkdir()
         self.index = Index(self.home / "index.sqlite")
@@ -186,6 +188,47 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(result["errors"])
         self.assertIsNotNone(self.index.get(child))
         self.assertFalse(self.index.status()["roots"][0]["complete"])
+
+    @unittest.skipIf(os.name == "nt", "POSIX permissions only")
+    def test_real_unreadable_directory_preserves_checkpoint(self):
+        child = self.write("private/retained.py", "import json\n")
+        self.index.scan(self.root)
+        self.index.enrich()
+        child.unlink()
+        private = child.parent
+        previous_mode = private.stat().st_mode & 0o777
+        self.addCleanup(private.chmod, previous_mode)
+        private.chmod(0)
+        # Root/capability-bearing processes can bypass Unix mode restrictions.
+        try:
+            with os.scandir(private) as entries:
+                list(entries)
+        except PermissionError:
+            pass
+        else:
+            self.skipTest("process can enumerate directories with mode 000")
+        result = self.index.scan(self.root)
+        self.assertTrue(result["errors"])
+        self.assertFalse(self.index.status()["roots"][0]["complete"])
+        self.assertIsNotNone(self.index.get(child))
+        self.assertEqual(self.index.relations(child)[0]["target"], "python:json")
+        private.chmod(previous_mode)
+        self.index.scan(self.root)
+        self.assertIsNone(self.index.get(child))
+        self.assertTrue(self.index.status()["roots"][0]["complete"])
+
+    def test_deleted_file_before_enrichment_is_stale(self):
+        source = self.write("disappearing.py", "import json\nclass Old: pass\n")
+        self.index.scan(self.root)
+        source.unlink()
+        result = self.index.enrich()
+        self.assertEqual(result["stale"], 1)
+        self.assertEqual(result["processed"], 0)
+        self.assertEqual(result["bytes_read"], 0)
+        self.assertEqual(self.index.get(source)["semantic_status"], "pending")
+        self.assertEqual(self.index.relations(source), [])
+        self.index.scan(self.root)
+        self.assertIsNone(self.index.get(source))
 
     def test_targeted_scan_does_not_clear_an_unresolved_coverage_gap(self):
         self.write("private/retained.py", "import json\n")

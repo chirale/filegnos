@@ -68,10 +68,13 @@ The server can enrich pending files and optionally poll roots with `--watch PATH
 
 ```sh
 python -B -m unittest discover -p 'test_filegnos*.py'
+python -B tools/check_filegnos.py --require-platform-capabilities
 python -B tools/benchmark_filegnos.py --files 10000 --output .filegnos/benchmark.json
 ```
 
-Some tests require platform-specific socket or link capabilities and skip when unavailable. The project is experimental: coverage and freshness are explicit checkpoint properties, and the index is not a live proof of the current filesystem state.
+The [CI workflow](.github/workflows/tests.yml) runs Python 3.11 and 3.14 on Linux, macOS and Windows. It saves a test/capability report and a 100-file benchmark smoke report for each job. See [platform validation](docs/validation.md) for required capabilities and how to interpret skips; a configured job is not evidence that it has passed.
+
+Some tests require platform-specific socket or link capabilities and skip when unavailable. `check_filegnos.py` writes `.filegnos/test-report.json`; its strict option fails when required capabilities are skipped or untested. The project is experimental: coverage and freshness are explicit checkpoint properties, and the index is not a live proof of the current filesystem state.
 
 ## License
 

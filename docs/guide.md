@@ -239,3 +239,9 @@ La fixture viene creata sotto `.filegnos/bench` e rimossa al termine. Lo script 
 Verifica storica precedente all’estrazione: **63 test del prototipo, 59 superati e 4 esclusi per piattaforma/privilegi**. Ripetere il comando sopra per verificare il checkout e l’ambiente correnti. Sono state provate connessioni AF_UNIX stream reali su Windows, anche contro l'indice SQLite; hard link reali, rollback, errori di accesso, rinomine, aggiornamenti della stessa dimensione, budget e invalidazione della versione dell'estrattore. I quattro esclusi riguardano due creazioni symlink non consentite, DGRAM assente su Windows e permessi POSIX; reparse e no-follow sono coperti anche con simulazioni. Nel sandbox i test socket possono essere esclusi per bind Winsock negato: per validare il trasporto occorre eseguirli in un ambiente che consenta socket locali.
 
 Per riprendere lo sviluppo nel repository autonomo consultare [HANDOFF.md](HANDOFF.md). Le misure conservate in `benchmark.json` non sono state rigenerate dalla sola rinomina.
+
+La [verifica multipiattaforma](validation.md) descrive la matrice CI e il comando
+`python -B tools/check_filegnos.py --require-platform-capabilities`, che genera un
+report JSON e fallisce se una capacità richiesta viene saltata o non è coperta.
+Include nuove prove con permessi reali e modifiche del filesystem durante
+l'analisi. I risultati storici sopra restano distinti dalle nuove esecuzioni.

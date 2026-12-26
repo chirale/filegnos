@@ -15,7 +15,7 @@ class SemanticTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
 
     def write(self, name, content):
         path = self.root / name
@@ -137,6 +137,22 @@ class SemanticTests(unittest.TestCase):
             result = enrich_file(path)
         self.assertEqual(result["status"], "skipped")
         opened.assert_not_called()
+
+    def test_replacement_before_open_discards_facts(self):
+        path = self.write("replaced.py", "import json\nclass Old: pass\n")
+        replacement = self.write("replacement.py", "import os\nclass New: pass\n")
+        original_open = os.open
+
+        def replace_then_open(name, flags, *args, **kwargs):
+            os.replace(replacement, path)
+            return original_open(name, flags, *args, **kwargs)
+
+        with patch("filegnos.semantic.os.open", side_effect=replace_then_open):
+            result = enrich_file(path)
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["bytes_read"], 0)
+        self.assertEqual(result["symbols"], [])
+        self.assertEqual(result["relations"], [])
 
     def test_known_engine_remains_only_a_candidate(self):
         result = enrich_file(self.write("ollama", b"\x7fELF\x02\x01\x01\x00"))
