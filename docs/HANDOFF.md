@@ -19,11 +19,11 @@ python -m filegnos map . --max-bytes 8192
 python -m filegnos browse .
 ```
 
-The per-user defaults are `~/.filegnos/index.sqlite` for the database and
-`~/.filegnos/run/index.sock` for the socket. Put `--db PATH` before the
-subcommand to select another database, including an earlier checkout-local
-index. Keep databases, socket endpoints, test reports, and benchmark
-fixtures out of version control.
+The database defaults to `~/.filegnos/index.sqlite`. Put `--db PATH` before
+the subcommand to select another database, including an earlier checkout-local
+index. The server and client always use `~/.filegnos/run/index.sock`. Use a
+temporary home in socket tests. Keep databases, socket endpoints, test
+reports, and benchmark fixtures out of version control.
 
 ## Where to make changes
 

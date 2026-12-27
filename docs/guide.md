@@ -515,10 +515,12 @@ python -m filegnos request '{"jsonrpc":"2.0","id":2,"method":"search","params":{
 
 The server prints its capabilities at startup. The primary transport is a
 Unix domain stream socket. `--datagram` also attempts to enable datagrams.
-The default socket is `~/.filegnos/run/index.sock`. Use the same `--socket PATH`
-on both commands to override it. The socket path is independent of `--db`.
-Clients can query every root in the selected database. Use separate databases
-and sockets for different access scopes.
+Both commands use `~/.filegnos/run/index.sock`. To serve another database,
+stop the current server and run `python -m filegnos --db PATH serve`.
+Clients running under the same account can query every root in that database.
+Use separate OS accounts and databases when clients need different access.
+See [socket permissions](api.md#socket-paths-and-permissions) for home directory
+requirements.
 
 Clients can only read the index. The server itself processes up to ten
 pending files per batch by default. Use `--enrich-batch 0` to disable

@@ -1,6 +1,6 @@
 """Per-user defaults, mode checks and isolation of the RPC reader."""
 
-from contextlib import redirect_stdout, chdir
+from contextlib import chdir, redirect_stderr, redirect_stdout
 import io
 import json
 import os
@@ -12,7 +12,9 @@ import unittest
 from unittest.mock import patch
 
 from filegnos import Index, cli
+from filegnos.ipc import IndexServer, request
 from filegnos.paths import canonical
+from filegnos.state import socket_path
 
 
 class StateTests(unittest.TestCase):
@@ -30,7 +32,7 @@ class StateTests(unittest.TestCase):
             self.assertEqual(cli.main(list(map(str, args))), 0)
         return json.loads(output.getvalue())
 
-    def test_cli_shares_home_across_working_directories_and_keeps_overrides(self):
+    def test_cli_shares_home_across_working_directories_and_keeps_db_override(self):
         a, b = self.home / "a", self.home / "b"
         a.mkdir()
         b.mkdir()
@@ -47,14 +49,55 @@ class StateTests(unittest.TestCase):
             index.scan(self.home)
             self.assertIsNone(index.get(self.state))
             self.assertIsNone(index.get(self.db))
-        with patch.object(cli, "request", return_value={"result": {}}) as rpc:
-            self.command("request", "{}")
-            self.assertEqual(rpc.call_args.args[0], str(self.state / "run/index.sock"))
-            self.command("request", "--socket", str(a / "custom.sock"), "{}")
-            self.assertEqual(rpc.call_args.args[0], str(a / "custom.sock"))
-        with patch.object(cli, "_serve") as serve:
-            self.assertEqual(cli.main(["serve"]), 0)
-            self.assertEqual(serve.call_args.args[1].socket, str(self.state / "run/index.sock"))
+        with chdir(a):
+            self.assertEqual(socket_path(for_server=True), self.state / "run/index.sock")
+        with chdir(b):
+            self.assertEqual(socket_path(for_server=True), self.state / "run/index.sock")
+
+    def test_socket_overrides_are_rejected(self):
+        custom = str(self.home / "custom.sock")
+        for args in (["serve", "--socket", custom], ["request", "--socket", custom, "{}"]):
+            with self.subTest(args=args), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
+                cli.parser().parse_args(args)
+            self.assertEqual(cm.exception.code, 2)
+        with self.assertRaises(TypeError):
+            IndexServer(None, custom)
+        with self.assertRaises(TypeError):
+            request(custom, {})
+        self.assertFalse(self.state.exists())
+
+    def test_client_does_not_create_socket_directories(self):
+        with self.assertRaises(FileNotFoundError):
+            socket_path()
+        self.assertFalse(self.state.exists())
+        self.state.mkdir(mode=0o700)
+        with self.assertRaises(FileNotFoundError):
+            socket_path()
+        self.assertFalse((self.state / "run").exists())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permissions and links")
+    def test_socket_rejects_untrusted_home_and_linked_directories(self):
+        self.home.chmod(0o770)
+        with redirect_stderr(io.StringIO()), patch.object(cli, "_serve"):
+            self.assertEqual(cli.main(["serve"]), 2)
+        for serving in (False, True):
+            with self.assertRaises(PermissionError):
+                socket_path(for_server=serving)
+        self.assertFalse(self.state.exists())
+        self.home.chmod(0o700)
+        with patch("os.getuid", return_value=self.home.stat().st_uid + 1):
+            with self.assertRaises(PermissionError):
+                socket_path(for_server=True)
+        other = self.home / "other"
+        other.mkdir(mode=0o700)
+        for directory in (self.state, self.state / "run"):
+            directory.symlink_to(other, target_is_directory=True)
+            for serving in (False, True):
+                with self.subTest(path=directory, serving=serving), self.assertRaises(PermissionError):
+                    socket_path(for_server=serving)
+            self.assertEqual(list(other.iterdir()), [])
+            directory.unlink()
+            directory.mkdir(mode=0o700)
 
     def test_existing_project_database_is_opt_in_and_remains_separate(self):
         project = self.home / "project"

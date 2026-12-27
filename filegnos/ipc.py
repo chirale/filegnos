@@ -11,6 +11,7 @@ import stat
 import threading
 import time
 
+from .state import socket_path
 from .usage import METRICS
 
 MAX_FRAME = 65_536
@@ -57,14 +58,15 @@ def _windows_address_call(sock, path, operation):
         raise OSError(error, f"Winsock {operation} failed ({error})", str(path))
 
 
-def unix_bind(sock, path):
+def _unix_bind(sock, path):
     if os.name == "nt" and not hasattr(socket, "AF_UNIX"):
         _windows_address_call(sock, path, "bind")
     else:
         sock.bind(str(path))
 
 
-def unix_connect(sock, path):
+def unix_connect(sock):
+    path = socket_path()
     if os.name == "nt" and not hasattr(socket, "AF_UNIX"):
         _windows_address_call(sock, path, "connect")
     else:
@@ -125,9 +127,9 @@ class IndexServer:
     directory ACL; Unix mode bits do not provide an equivalent access guarantee.
     """
 
-    def __init__(self, index, socket_path, *, datagram=False, timeout=1.0):
+    def __init__(self, index, *, datagram=False, timeout=1.0):
         self.index = index
-        self.path = Path(socket_path).absolute()
+        self.path = None
         self.datagram_requested = datagram
         self.timeout = timeout
         self.selector = selectors.DefaultSelector()
@@ -138,10 +140,10 @@ class IndexServer:
 
     def _bind(self, path, kind):
         if os.path.lexists(path):
-            raise FileExistsError(f"Socket path already exists: {path}; choose another path")
+            raise FileExistsError(f"Socket path already exists: {path}. Check for a running Filegnos server")
         sock = unix_socket(kind)
         try:
-            unix_bind(sock, path)
+            _unix_bind(sock, path)
             info = path.lstat()
             self.owned_paths[path] = (info.st_dev, info.st_ino)
             if os.name != "nt":
@@ -160,14 +162,8 @@ class IndexServer:
             return self
         if not unix_available():
             raise OSError("AF_UNIX is unavailable in this Python/operating system")
-        self.path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-        if self.path.parent.is_symlink():
-            raise PermissionError("The socket directory must not be a symlink")
-        if os.name != "nt":
-            info = self.path.parent.stat()
-            if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
-                raise PermissionError("Use a socket directory owned by you with mode 0700")
         try:
+            self.path = socket_path(for_server=True)
             self._bind(self.path, socket.SOCK_STREAM)
             if self.datagram_requested:
                 try:
@@ -184,7 +180,7 @@ class IndexServer:
         datagram = any(sock.type == socket.SOCK_DGRAM for sock in self.sockets)
         return {"api_version": 1, "jsonrpc": "2.0", "read_only": True,
                 "transports": {"stream": self.started, "datagram": datagram},
-                "socket": str(self.path),
+                "socket": str(self.path) if self.path is not None else None,
                 "datagram_socket": str(self.path) + ".dgram" if datagram else None,
                 "datagram_error": self.datagram_error,
                 "max_frame_bytes": MAX_FRAME, "max_page_items": MAX_PAGE,
@@ -362,14 +358,14 @@ class IndexServer:
         self.close()
 
 
-def request(socket_path, message, *, timeout=5.0):
-    """Send one JSON-RPC request and return its complete decoded response."""
+def request(message, *, timeout=5.0):
+    """Send one JSON-RPC request to the server in the current user's home."""
     raw = json.dumps(message, ensure_ascii=True, allow_nan=False).encode("utf-8") + b"\n"
     if len(raw) > MAX_FRAME:
         raise ValueError("Request exceeds 65536 bytes")
     with unix_socket() as sock:
         sock.settimeout(timeout)
-        unix_connect(sock, socket_path)
+        unix_connect(sock)
         sock.sendall(raw)
         if isinstance(message, dict) and "id" not in message:
             return None

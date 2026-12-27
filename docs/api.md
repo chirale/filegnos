@@ -8,8 +8,8 @@ search returns no matches.
 
 The server accepts read-only requests over Unix domain sockets. It has no
 HTTP or TCP listener. Clients can query **all roots in the selected database**.
-Use a separate database and socket for clients that should see only a subset
-of those roots.
+Use separate OS accounts, home directories, and databases for clients that
+need different access. Processes running under the same account share access.
 
 ## Start the server
 
@@ -21,12 +21,11 @@ python -m filegnos scan .
 python -m filegnos serve --datagram
 ```
 
-By default, the database is `~/.filegnos/index.sqlite` and the socket is
-`~/.filegnos/run/index.sock`. Both are shared across the user's working
-directories. To select a different database, pass `--db PATH` before
-`scan` and `serve`. The socket path is independent of `--db`. To change it,
-pass `--socket PATH` after both `serve` and `request`. Give each server its
-own socket.
+The database defaults to `~/.filegnos/index.sqlite`. To select a different
+database, pass `--db PATH` before `scan` and `serve`. The CLI and Python client
+always use `~/.filegnos/run/index.sock` regardless of the database or working
+directory. Only one server can run per home directory. Stop it before serving
+a different database.
 
 In a second terminal in the same directory, ask the server which transports,
 methods, metrics, and limits it supports. These examples use POSIX shell quoting.
@@ -40,10 +39,9 @@ The Python client uses the stream socket and returns the decoded response
 envelope. Check for an `error` field before accessing `result`.
 
 ```python
-from pathlib import Path
 from filegnos.ipc import request
 
-response = request(Path.home() / ".filegnos/run/index.sock", {
+response = request({
     "jsonrpc": "2.0", "id": 3, "method": "status"
 })
 if "error" in response:
@@ -210,25 +208,33 @@ notification and receives no reply.
   65,536 bytes including the newline. The server allows one second to
   receive the entire request, including partial writes.
 - **Datagram (`SOCK_DGRAM`).** With `--datagram`, the server also tries to
-  bind `SOCKET.dgram`. Check `transports.datagram` and `datagram_error` in
-  the capabilities result. Bind a client endpoint so the server can reply.
+  bind `~/.filegnos/run/index.sock.dgram`. Check `transports.datagram` and
+  `datagram_error` in the capabilities result. Bind a client endpoint in a
+  private directory so the server can reply.
   Send one object per datagram, optionally followed by a newline. The OS may
   impose a smaller limit than 65,536 bytes. The protocol provides no
   fragmentation or retransmission.
 
 ### Socket paths and permissions
 
-Use a short socket path. The Windows Winsock adapter requires an absolute
-path shorter than 108 encoded bytes, excluding the terminator. It handles
-addresses and accepts connections on Python builds that lack
-`socket.AF_UNIX`. Windows must support Unix domain sockets. Access depends
-on the directory ACL.
+Use an absolute, trusted home directory. On POSIX, the current user must
+own it and group and other users must have no write permission. Filegnos
+checks both `~/.filegnos` and `~/.filegnos/run` for links and requires private
+directories owned by the current user (use `0700`). The server creates missing
+directories, restores private permissions on `~/.filegnos`, and refuses a
+shared `run` directory. It sets both sockets to `0600`. Before connecting, the
+client checks that the endpoint is a private socket owned by the current
+user. Client checks never create files or change permissions.
 
-The immediate parent directory cannot be a symlink. On POSIX, the server
-requires a directory owned by the current user with no group or other
-permissions. Use mode `0700`. The server sets socket permissions to `0600`.
-It refuses to replace an existing endpoint. On shutdown it checks the
-device and inode before removing an endpoint it created.
+The server refuses to replace an existing endpoint. On shutdown it checks
+the device and inode before removing an endpoint it created. After an
+abnormal exit, verify that the server has stopped and the leftover entry
+is its socket before removing it.
+
+The full path must fit the operating system's Unix socket address limit.
+On Windows, access depends on directory ACLs and the system must support
+Unix domain sockets. The Winsock adapter for Python builds without
+`socket.AF_UNIX` requires a path shorter than 108 encoded bytes.
 
 ## Errors
 

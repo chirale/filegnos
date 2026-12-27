@@ -251,7 +251,7 @@ class UsageTests(unittest.TestCase):
         self.write(".venv/site-packages/lib.py", b"import sys\n")
         self.index.scan(self.root)
         self.index.enrich()
-        server = IndexServer(self.index, "unused.sock")
+        server = IndexServer(self.index)
         self.addCleanup(server.close)
 
         def rpc(method, **params):

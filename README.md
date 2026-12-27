@@ -98,9 +98,9 @@ python -m filegnos request '{"jsonrpc":"2.0","id":1,"method":"context","params":
 The [local API](docs/api.md) supports read-only requests over a Unix domain
 socket. The server can process pending files and poll directories with
 `--watch`. A background writer updates the database while a separate
-read-only connection serves the last committed inventory. The default socket
-is `~/.filegnos/run/index.sock`. Override it with `--socket PATH` on both
-`serve` and `request`.
+read-only connection serves the last committed inventory. Both `serve` and
+`request` use `~/.filegnos/run/index.sock`. Only one server can run per home
+directory, even when you select a different database with `--db`.
 
 For an agent, the map is a starting point. Its byte limit applies to one
 JSON result. It cannot predict how many tokens a task will take. The

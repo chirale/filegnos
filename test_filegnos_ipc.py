@@ -10,6 +10,7 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from unittest.mock import patch
 
 from filegnos.ipc import IndexServer, MAX_FRAME, request, unix_available, unix_socket, unix_connect
@@ -34,7 +35,7 @@ class FakeIndex:
 
 class ProtocolTests(unittest.TestCase):
     def setUp(self):
-        self.server = IndexServer(FakeIndex(), "unused.sock")
+        self.server = IndexServer(FakeIndex())
         self.addCleanup(self.server.close)
 
     def rpc(self, method, params=None):
@@ -118,9 +119,12 @@ class IPCTests(unittest.TestCase):
         base = Path(__file__).resolve().parent if os.name == "nt" else Path("/tmp").resolve()
         self.directory = tempfile.TemporaryDirectory(prefix=".fg-", dir=base)
         self.addCleanup(self.directory.cleanup)
-        self.path = Path(self.directory.name) / "i.sock"
-        self.server = IndexServer(FakeIndex(), self.path, datagram=True, timeout=0.25)
-        self.addCleanup(self.server.close)
+        self.home = Path(self.directory.name)
+        self.enterContext(patch.object(Path, "home", return_value=self.home))
+        self.path = self.home / ".filegnos/run/index.sock"
+        self.running = self.enterContext(ExitStack())
+        self.server = IndexServer(FakeIndex(), datagram=True, timeout=0.25)
+        self.running.callback(self.server.close)
         try:
             self.server.start()
         except OSError as exc:
@@ -128,7 +132,7 @@ class IPCTests(unittest.TestCase):
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self.server.serve_forever, args=(self.stop,), daemon=True)
         self.thread.start()
-        self.addCleanup(self._stop)
+        self.running.callback(self._stop)
 
     def _stop(self):
         self.stop.set()
@@ -139,7 +143,7 @@ class IPCTests(unittest.TestCase):
         message = {"jsonrpc": "2.0", "id": 9, "method": method}
         if params is not None:
             message["params"] = params
-        return request(self.path, message)
+        return request(message)
 
     def test_roundtrip_and_pagination(self):
         result = self.rpc("status")
@@ -147,25 +151,34 @@ class IPCTests(unittest.TestCase):
         self.assertEqual(result["result"]["nodes"], 42)
         self.assertEqual(self.rpc("children", {"path": "root", "offset": 1})["result"], [])
         self.assertEqual(self.rpc("get", {"path": "root"})["result"], {"path": "root"})
-        self.assertTrue(self.rpc("capabilities")["result"]["read_only"])
+        caps = self.rpc("capabilities")["result"]
+        self.assertTrue(caps["read_only"])
+        self.assertEqual(caps["socket"], str(self.path))
+
+    def test_cli_request_uses_home_socket_without_opening_a_database(self):
+        from filegnos import cli
+
+        with patch.object(cli, "_json") as output:
+            self.assertEqual(cli.main(["request", '{"jsonrpc":"2.0","id":1,"method":"status"}']), 0)
+        self.assertEqual(output.call_args.args[0]["result"]["nodes"], 42)
+        self.assertFalse((self.home / ".filegnos/index.sqlite").exists())
 
     def test_watch_and_enrichment_serve_last_committed_checkpoint(self):
         from filegnos import Index, cli
 
-        base = self.path.parent
+        self.running.close()
+        base = self.home
         root = base / "project"
         root.mkdir()
         module = root / "example.py"
         module.write_text("import json")
-        endpoint = base / "live.sock"
-        args = cli.parser().parse_args(["serve", "--socket", str(endpoint),
-                                        "--watch", str(root), "--interval", "60"])
+        args = cli.parser().parse_args(["serve", "--watch", str(root), "--interval", "60"])
         stop, scanning, parsing = threading.Event(), threading.Event(), threading.Event()
         commit_scan, finish_parse = threading.Event(), threading.Event()
 
         def rpc(method, **params):
             message = dict(jsonrpc="2.0", id=1, method=method, params=params)
-            return request(endpoint, message, timeout=3)["result"]
+            return request(message, timeout=3)["result"]
 
         with Index(base / "live.sqlite") as writer, ThreadPoolExecutor(1) as pool:
             writer.scan(root)
@@ -187,6 +200,7 @@ class IPCTests(unittest.TestCase):
                 job = pool.submit(cli._serve, writer, args, stop)
                 try:
                     self.assertTrue(scanning.wait(5))
+                    self.assertEqual(rpc("capabilities")["socket"], str(self.path))
                     self.assertEqual(rpc("status")["roots"][0]["generation"], 1)
                     self.assertEqual(rpc("search", query="example.py")[0]["generation"], 1)
                     commit_scan.set()
@@ -199,7 +213,7 @@ class IPCTests(unittest.TestCase):
                     finish_parse.set()
                     job.result(timeout=5)
             self.assertEqual(writer.get(module)["semantic_status"], "ready")
-            self.assertFalse(endpoint.exists())
+            self.assertFalse(self.path.exists())
 
     def test_real_index_search_get_and_relations(self):
         from filegnos.core import Index
@@ -241,7 +255,7 @@ class IPCTests(unittest.TestCase):
             with self.subTest(length=len(data), code=code):
                 with unix_socket() as sock:
                     sock.settimeout(3)
-                    unix_connect(sock, self.path)
+                    unix_connect(sock)
                     sock.sendall(data)
                     # Only the unterminated frame needs EOF. For complete or
                     # oversized frames the server may already have closed;
@@ -262,17 +276,21 @@ class IPCTests(unittest.TestCase):
         self.assertEqual(json.loads(self.server.handle(b'{"x": NaN}'))["error"]["code"], -32700)
 
     def test_existing_endpoint_is_never_removed(self):
-        collision = IndexServer(FakeIndex(), self.path)
+        collision = IndexServer(FakeIndex())
         with self.assertRaises(FileExistsError):
             collision.start()
         self.assertTrue(self.path.exists())
         self.assertEqual(self.rpc("status")["result"]["nodes"], 42)
-        ordinary = Path(self.directory.name) / "ordinary.txt"
-        ordinary.write_text("keep", encoding="utf-8")
-        collision = IndexServer(FakeIndex(), ordinary)
+        self.running.close()
+        self.path.write_text("keep", encoding="utf-8")
+        if os.name == "posix":
+            self.path.chmod(0o600)
+            with self.assertRaises(PermissionError):
+                self.rpc("status")
+        collision = IndexServer(FakeIndex())
         with self.assertRaises(FileExistsError):
             collision.start()
-        self.assertEqual(ordinary.read_text(encoding="utf-8"), "keep")
+        self.assertEqual(self.path.read_text(encoding="utf-8"), "keep")
 
     def test_large_response_has_bounded_error(self):
         encoded = self.server._encode({"jsonrpc": "2.0", "id": 9, "result": "x" * MAX_FRAME})
@@ -284,6 +302,7 @@ class IPCTests(unittest.TestCase):
         if not caps["transports"]["datagram"]:
             self.assertIsNotNone(caps["datagram_error"])
             self.skipTest(f"AF_UNIX datagram unavailable: {caps['datagram_error']}")
+        self.assertEqual(caps["datagram_socket"], str(self.path) + ".dgram")
         client_path = Path(self.directory.name) / "client.sock"
         with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
             sock.settimeout(3)
@@ -301,6 +320,7 @@ class IPCTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "POSIX permissions only")
     def test_socket_permissions_are_private(self):
+        self.assertEqual(stat.S_IMODE(self.path.parent.parent.stat().st_mode), 0o700)
         self.assertEqual(stat.S_IMODE(self.path.parent.stat().st_mode), 0o700)
         self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
         caps = self.server.capabilities()
@@ -309,13 +329,29 @@ class IPCTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "POSIX permissions only")
     def test_shared_socket_parent_is_rejected(self):
-        shared = Path(self.directory.name) / "shared"
-        shared.mkdir(mode=0o755)
-        shared.chmod(0o755)
-        server = IndexServer(FakeIndex(), shared / "sock")
-        self.addCleanup(server.close)
+        self.path.parent.chmod(0o755)
         with self.assertRaises(PermissionError):
-            server.start()
+            self.rpc("status")
+        self.running.close()
+        with self.assertRaises(PermissionError):
+            IndexServer(FakeIndex()).start()
+        self.assertEqual(stat.S_IMODE(self.path.parent.stat().st_mode), 0o755)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permissions and links")
+    def test_client_rejects_unsafe_state_and_socket_without_repair(self):
+        for path, mode in ((self.path.parent.parent, 0o755), (self.path, 0o660)):
+            with self.subTest(path=path):
+                original = stat.S_IMODE(path.stat().st_mode)
+                path.chmod(mode)
+                with self.assertRaises(PermissionError):
+                    self.rpc("status")
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), mode)
+                path.chmod(original)
+        target = self.path.with_name("moved.sock")
+        self.path.rename(target)
+        self.path.symlink_to(target)
+        with self.assertRaises(PermissionError):
+            self.rpc("status")
 
 
 if __name__ == "__main__":

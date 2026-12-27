@@ -13,7 +13,7 @@ import threading
 import time
 
 from .ipc import IndexServer, request
-from .state import private_directory, state_directory
+from .state import check_socket_home
 from .usage import METRICS
 
 
@@ -183,17 +183,18 @@ def parser():
     browse.add_argument("path")
     for command in (usage, tree, browse):
         command.add_argument("--metric", choices=METRICS, default="logical-paths")
-    serve = sub.add_parser("serve", help="Expose a read-only local Unix socket API")
-    serve.add_argument("--socket", help="Unix socket (default: ~/.filegnos/run/index.sock)")
-    serve.add_argument("--datagram", action="store_true", help="Also try SOCK_DGRAM at SOCKET.dgram")
+    serve = sub.add_parser("serve", help="Expose a read-only local Unix socket API",
+                           description="Serve the index at ~/.filegnos/run/index.sock")
+    serve.add_argument("--datagram", action="store_true",
+                       help="Also try SOCK_DGRAM at ~/.filegnos/run/index.sock.dgram")
     serve.add_argument("--enrich-batch", type=_natural, default=10,
                        help="Pending files per background batch; 0 disables enrichment")
     serve.add_argument("--watch", action="append", metavar="ROOT",
                        help="Poll this root for metadata changes (repeatable, full O(N) walks)")
     serve.add_argument("--interval", type=_interval, default=30.0,
                        help="Seconds between background polling passes")
-    rpc = sub.add_parser("request", help="Send a JSON-RPC stream request")
-    rpc.add_argument("--socket", help="Unix socket (default: ~/.filegnos/run/index.sock)")
+    rpc = sub.add_parser("request", help="Send a JSON-RPC stream request",
+                         description="Send a request to ~/.filegnos/run/index.sock")
     rpc.add_argument("json", help="A JSON-RPC 2.0 request object (include id for a response)")
     return result
 
@@ -234,7 +235,7 @@ def _serve(writer, args, stop=None):
         raise ValueError("--enrich-batch must be between 0 and 100000")
     stop = stop or threading.Event()
     with Index(writer.path, read_only=True) as reader, \
-            IndexServer(reader, args.socket, datagram=args.datagram) as server, \
+            IndexServer(reader, datagram=args.datagram) as server, \
             ThreadPoolExecutor(max_workers=1, thread_name_prefix="filegnos-writer") as pool:
         _json(server.capabilities())
         sys.stdout.flush()
@@ -252,15 +253,12 @@ def _serve(writer, args, stop=None):
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
-        if args.command in ("serve", "request") and args.socket is None:
-            state = state_directory()
-            if args.command == "serve":
-                private_directory(state)
-            args.socket = str(state / "run" / "index.sock")
         if args.command == "request":
-            response = request(args.socket, json.loads(args.json))
+            response = request(json.loads(args.json))
             _json(response)
             return 1 if isinstance(response, dict) and "error" in response else 0
+        if args.command == "serve":
+            check_socket_home()
         from .core import Index
         with Index(args.db) as index:
             if args.command == "scan":

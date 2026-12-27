@@ -44,6 +44,41 @@ def private_directory(path):
     _check(path, directory=True, repair=True)
 
 
+def check_socket_home():
+    """Reject an unsafe home before the CLI opens the database or IPC uses it."""
+    state = state_directory()
+    home = state.parent
+    if not home.is_absolute():
+        raise PermissionError("The socket requires an absolute home directory")
+    if os.name == "posix":
+        info = home.stat()
+        if info.st_uid != os.getuid() or info.st_mode & 0o022:
+            raise PermissionError(f"Expected a home owned by you and writable only by you: {home}")
+    return state
+
+
+def socket_path(*, for_server=False):
+    """Prepare the per-user endpoint for serving or validate it without writes."""
+    state = check_socket_home()
+    run = state / "run"
+    if for_server:
+        private_directory(state)
+        run.mkdir(mode=0o700, exist_ok=True)
+    else:
+        _check(state, directory=True)
+    _check(run, directory=True)
+    path = run / "index.sock"
+    if for_server:
+        return path
+    if os.name == "posix":
+        info = path.lstat()
+        if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise PermissionError(f"Expected a private Unix socket owned by you: {path}")
+    elif path.is_symlink():
+        raise PermissionError(f"Refusing a symbolic link for the socket: {path}")
+    return path
+
+
 def _sidecars(path):
     return (Path(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal"))
 
