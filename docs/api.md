@@ -96,8 +96,9 @@ python -m filegnos request --socket .filegnos/run/index.sock '{"jsonrpc":"2.0","
 | `capabilities` | nessuno | Versione, trasporti attivi, limiti, endpoint e metodi |
 | `status` | nessuno | Radici/checkpoint, copertura, errori, conteggi e lavoro pendente |
 | `get` | `path` | Nodo con metadati, evidenze, dettagli semantici, oppure `null` |
-| `children` | `path`, `limit=100`, `offset=0` | Figli ordinati per dimensione logica aggregata |
-| `search` | `query=""`, `category=null`, `limit=100`, `offset=0` | Nodi corrispondenti nell'indice |
+| `children` | `path`, `metric="logical-paths"`, `limit=100`, `offset=0` | Figli ordinati per `usage_bytes` nella metrica richiesta |
+| `usage` | `path`, `metric="logical-paths"`, `limit=100`, `offset=0` | Misura completa del sottoalbero con dettagli paginati |
+| `search` | `query=""`, `category=null`, filtri facoltativi, `summary=false`, `limit=100`, `offset=0` | Lista di nodi o oggetto con `nodes` e `summary` |
 | `relations` | `path`, `limit=100`, `offset=0` | Relazioni statiche osservate con evidenze |
 | `context` | `path`, `max_bytes=8192`, `limit=100` | Mappa compatta con simboli, evidenze, relazioni e troncamento |
 
@@ -107,6 +108,37 @@ Il budget si applica al JSON compatto restituito dalla mappa. Query: massimo 409
 caratteri; categoria: 128; percorso: 32768, senza NUL. I percorsi relativi sono
 risolti rispetto alla directory del server: i client dovrebbero usare percorsi
 assoluti.
+
+`capabilities.metrics` elenca `logical-paths`, `logical-unique` e
+`allocated-unique`. `tree_size` mantiene il valore logico per percorso.
+`usage` conta solo i file regolari e deduplica all'interno del percorso
+richiesto per le due misure uniche. I parametri di pagina si applicano
+separatamente a `branches`, `aliases` e `gaps`. I relativi conteggi sono
+`branch_count`, `alias_count` e `gap_count`. `total_bytes` e `categories`
+coprono l'intera selezione. Verificare sia `coverage_complete` sia
+`measurement_complete` prima di interpretare i subtotali disponibili.
+La [guida alle misure](guide.md#dimensioni-e-terminale) spiega l'attribuzione.
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"usage","params":{"path":"/progetto","metric":"allocated-unique","limit":10}}
+```
+
+`search` accetta `language`, `repository` e `manifest` come stringhe, con
+percorsi esatti per la radice Git e il manifest più vicini. I booleani
+`venv`, `cache` e `dependency` selezionano la presenza o l'assenza del
+contesto. Omettere il filtro per includere entrambi i casi. Con
+`summary=true`, `summary.matches`, `summary.sources` e `summary.ast`
+riguardano tutti i percorsi selezionati prima della paginazione.
+
+```json
+{"jsonrpc":"2.0","id":3,"method":"search","params":{"language":"python","dependency":false,"venv":false,"cache":false,"summary":true,"limit":5}}
+```
+
+In `relations`, un arco `ollama_blob` espone il digest dichiarato in
+`target`, il ruolo in `evidence.role` e il file indicizzato in `file`
+oppure `null`. `status.ollama` riassume i riferimenti e i byte unici.
+`get` e `search` possono includere `engine_context` con evidenze
+e compatibilità a runtime sconosciuta.
 
 La paginazione usa offset e limite; non mantiene uno snapshot fra chiamate.
 Durante un aggiornamento l'ordine può cambiare. Per ricostruire un inventario
@@ -132,8 +164,8 @@ python -m filegnos enrich --limit 100 --max-bytes 262144 --retry
 budget. `browse` naviga pagine di 30 elementi con numeri, `u` (su), `n/p` (pagine),
 `i` (dettagli), `s` (stato), `q` (uscita). `e` dà priorità alla sottodirectory
 aperta ed elabora 25 file. I nomi visualizzati sono neutralizzati per evitare
-sequenze di controllo nel terminale. Le dimensioni mostrate sono logiche;
-hard link e sparse file richiedono le distinzioni documentate nello stato.
+sequenze di controllo nel terminale. Anche `tree` e `browse` supportano
+`--metric` e segnalano le lacune di copertura.
 
 Non ci sono comandi API per eseguire, modificare o cancellare i file indicizzati.
 Le relazioni sono evidenze statiche e non una risoluzione completa delle

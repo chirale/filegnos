@@ -11,6 +11,8 @@ import stat
 import threading
 import time
 
+from .usage import METRICS
+
 MAX_FRAME = 65_536
 MAX_PAGE = 200
 
@@ -187,17 +189,20 @@ class IndexServer:
                 "datagram_error": self.datagram_error,
                 "max_frame_bytes": MAX_FRAME, "max_page_items": MAX_PAGE,
                 "access_control": "directory ACL" if os.name == "nt" else "owner-only directory",
-                "methods": ["capabilities", "status", "get", "children", "search", "relations", "context"]}
+                "metrics": list(METRICS),
+                "methods": ["capabilities", "status", "get", "children", "usage", "search", "relations", "context"]}
 
     def _dispatch(self, method, params):
         if method in {"capabilities", "status"}:
             if params:
                 raise RPCError(-32602, "This method accepts no parameters")
             return self.capabilities() if method == "capabilities" else self.index.status()
-        allowed = {"get": {"path"}, "children": {"path", "limit", "offset"},
+        allowed = {"get": {"path"}, "children": {"path", "limit", "offset", "metric"},
+                   "usage": {"path", "limit", "offset", "metric"},
                    "relations": {"path", "limit", "offset"},
                    "context": {"path", "max_bytes", "limit"},
-                   "search": {"query", "category", "limit", "offset"}}
+                   "search": {"query", "category", "limit", "offset", "language", "repository",
+                              "manifest", "venv", "cache", "dependency", "summary"}}
         if method not in allowed:
             raise RPCError(-32601, "Method not found")
         if set(params) - allowed[method]:
@@ -217,13 +222,28 @@ class IndexServer:
         if limit == 0:
             raise RPCError(-32602, "limit must be an integer in 1..200")
         offset = _integer(params, "offset", 0, 1_000_000_000)
+        options = {}
         if method == "search":
             category = params.get("category")
             if category is not None:
                 category = _string(params, "category", maximum=128)
+            for name in ("language", "repository", "manifest"):
+                if name in params:
+                    options[name] = _string(params, name, maximum=128 if name == "language" else 32768)
+                    if not options[name]:
+                        raise RPCError(-32602, f"{name} must not be empty")
+            for name in ("venv", "cache", "dependency", "summary"):
+                if name in params:
+                    if type(params[name]) is not bool:
+                        raise RPCError(-32602, f"{name} must be a boolean")
+                    options[name] = params[name]
             return self.index.search(query=_string(params, "query", "", 4096),
-                                     category=category, limit=limit, offset=offset)
-        return getattr(self.index, method)(_string(params, "path"), limit=limit, offset=offset)
+                                     category=category, limit=limit, offset=offset, **options)
+        if "metric" in params:
+            if params["metric"] not in METRICS:
+                raise RPCError(-32602, "Unknown metric")
+            options["metric"] = params["metric"]
+        return getattr(self.index, method)(_string(params, "path"), limit=limit, offset=offset, **options)
 
     def handle(self, raw):
         if len(raw) > MAX_FRAME:

@@ -9,19 +9,11 @@ import stat
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 
+from . import ai, code_context, usage
+from .paths import canonical, resolve_exclusions, within
 from .semantic import MAX_PARSE_BYTES, VERSION, enrich_file, quick_classify
-
-
-def canonical(path):
-    return os.path.normcase(os.path.abspath(os.path.expanduser(os.fspath(path))))
-
-
-def within(path, root):
-    try:
-        return os.path.commonpath((path, root)) == root
-    except ValueError:
-        return False
 
 
 def linked(info):
@@ -67,6 +59,8 @@ class Index:
           CREATE INDEX IF NOT EXISTS node_parent ON nodes(parent);
           CREATE INDEX IF NOT EXISTS node_root ON nodes(root);
           CREATE INDEX IF NOT EXISTS node_category ON nodes(category);
+          CREATE INDEX IF NOT EXISTS node_code_markers ON nodes(parent, path)
+            WHERE kind='file' AND (category='manifest' OR lower(name)='pyvenv.cfg');
           CREATE INDEX IF NOT EXISTS node_pending ON nodes(semantic_status,kind);
           CREATE TABLE IF NOT EXISTS edges (
             source TEXT NOT NULL REFERENCES nodes(path) ON DELETE CASCADE,
@@ -78,15 +72,23 @@ class Index:
         # During prototype development older v1 checkpoints may lack this column.
         if "interest_ns" not in {r[1] for r in self.db.execute("PRAGMA table_info(nodes)")}:
             self.db.execute("ALTER TABLE nodes ADD COLUMN interest_ns INTEGER NOT NULL DEFAULT 0")
+        ai.initialize(self.db)
         with self.db:
             version_row = self.db.execute("SELECT value FROM settings WHERE key='extractor_version'").fetchone()
             if version_row is None or version_row[0] != str(VERSION):
                 # The inventory survives extractor upgrades; derived facts do not.
+                if version_row is not None and version_row[0] == "1":
+                    # Recompute the two changed filename rules from saved metadata.
+                    candidates = self.db.execute("""SELECT path,mode,size FROM nodes WHERE kind='file'
+                        AND (name LIKE '%.onnx' OR name LIKE '%.pth')""").fetchall()
+                    self.db.executemany("UPDATE nodes SET quick=? WHERE path=?", (
+                        (json.dumps(quick_classify(path, "file", mode, size)), path)
+                        for path, mode, size in candidates))
                 self.db.execute("UPDATE nodes SET semantic_status='pending',details='{}', "
                                 "category=json_extract(quick,'$.category'),format=json_extract(quick,'$.format'), "
                                 "confidence=json_extract(quick,'$.confidence'),evidence=json_extract(quick,'$.evidence') "
                                 "WHERE kind='file'")
-                self.db.execute("DELETE FROM edges")
+                self.db.execute("DELETE FROM edges WHERE relation!='safetensors_alias'")
                 self.db.execute("INSERT OR REPLACE INTO settings VALUES('extractor_version',?)", (str(VERSION),))
 
     def close(self):
@@ -97,6 +99,16 @@ class Index:
 
     def __exit__(self, *exc):
         self.close()
+
+    @contextmanager
+    def _snapshot(self):
+        """Pin related SELECTs to one checkpoint, even with another SQLite writer."""
+        with self.lock:
+            self.db.execute("SAVEPOINT checkpoint_read")
+            try:
+                yield
+            finally:
+                self.db.execute("RELEASE checkpoint_read")
 
     def _excluded(self, path):
         state = os.path.dirname(self.path)
@@ -161,6 +173,8 @@ class Index:
         self.db.execute("INSERT INTO nodes (" + ",".join(columns) + ") VALUES ("
                         + ",".join("?" for _ in columns) + ") ON CONFLICT(path) DO UPDATE SET "
                         + ",".join(f"{c}=excluded.{c}" for c in columns[1:]), values)
+        if kind == "symlink" and path.lower().endswith(".safetensors"):
+            ai.observe_link(self.db, path, root, info)
         return "added" if old is None else "changed" if changed else "unchanged"
 
     def _totals(self, root):
@@ -170,7 +184,7 @@ class Index:
             self.db.execute("UPDATE nodes SET tree_size=(SELECT COALESCE(SUM(tree_size),0) "
                             "FROM nodes WHERE parent=?) WHERE path=?", (directory[0], directory[0]))
 
-    def scan(self, root, paths=None):
+    def scan(self, root, paths=None, *, exclude=None, exclude_mount_types=None):
         """Atomic refresh; unreadable subtrees retain their previous records.
 
         paths is a caller-supplied change set, not proof of journal completeness.
@@ -197,19 +211,37 @@ class Index:
                 raise ValueError("Overlapping roots are not supported; use the existing parent root")
             if requested and previous is None:
                 raise ValueError("A full checkpoint is required before targeted refresh")
+            saved = json.loads(previous["stats"]).get("exclusions", {}) if previous else {}
+            policy = resolve_exclusions(root, saved, exclude, exclude_mount_types)
+            blocked = set(policy["paths"] + policy["mount_paths"])
+            counters["exclusions"] = policy
+            if requested and any(policy[key] != saved.get(key, []) for key in policy):
+                # A changed mount table or policy can affect unrelated subtrees.
+                requested = None
+                counters["mode"] = "full"
             generation = previous["generation"] + 1 if previous else 1
             previous_count = self.db.execute("SELECT COUNT(*) FROM nodes WHERE root=?", (root,)).fetchone()[0]
             self.db.execute("INSERT OR IGNORE INTO roots(path) VALUES(?)", (root,))
+            if not requested:
+                # Even if an ancestor is now unreadable, honor explicit exclusions.
+                for path in blocked:
+                    self._remove_tree(path)
             starts = [root]
             if requested:
                 starts = []
                 for path in requested:
+                    if self._excluded(path) or any(within(path, base) for base in blocked):
+                        continue
                     # The parent reveals new/deleted entries and directory markers.
                     parent = root if path == root else os.path.dirname(path)
                     while parent != root and not os.path.isdir(parent):
                         parent = os.path.dirname(parent)
                     if not self._no_link_ancestors(parent, root):
                         raise ValueError("Changed path traverses a link/reparse point")
+                    # Attach a newly created chain to its first indexed ancestor.
+                    while parent != root and not self.db.execute(
+                            "SELECT 1 FROM nodes WHERE path=? AND kind='directory'", (parent,)).fetchone():
+                        parent = os.path.dirname(parent)
                     starts.append(parent)
                 starts = [p for p in sorted(set(starts), key=len)
                           if not any(p != q and within(p, q) for q in set(starts))]
@@ -226,18 +258,21 @@ class Index:
                     with os.scandir(directory) as stream:
                         entries = list(stream)
                 except OSError as exc:
+                    if directory == root and not previous_count:
+                        self._put(root, root, root_info, generation)
+                        counters["added"] += 1
                     counters["errors"].append({"path": directory, "error": str(exc)})
                     continue
-                names = {e.name for e in entries}
+                names = {e.name for e in entries if not blocked or os.path.normcase(e.path) not in blocked}
                 result = self._put(directory, root, info, generation, names)
                 if directory not in counted:
                     counters[result] += 1
                 counters["directories"] += 1
                 seen = set()
-                old_children = {r[0] for r in self.db.execute("SELECT path FROM nodes WHERE parent=?", (directory,))}
+                old_children = dict(self.db.execute("SELECT path,kind FROM nodes WHERE parent=?", (directory,)))
                 for entry in entries:
                     path = canonical(entry.path)
-                    if self._excluded(path):
+                    if path in blocked or self._excluded(path):
                         continue
                     seen.add(path)
                     counters["enumerated"] += 1
@@ -248,9 +283,9 @@ class Index:
                         child_info = os.lstat(path) if os.name == "nt" else entry.stat(follow_symlinks=False)
                         if stat.S_ISDIR(child_info.st_mode) and not linked(child_info):
                             # Insert before traversal so inaccessible directories are visible.
-                            if path not in old_children:
-                                self._put(path, root, child_info, generation)
-                                counters["added"] += 1
+                            if old_children.get(path) != "directory":
+                                result = self._put(path, root, child_info, generation)
+                                counters[result] += 1
                                 counted.add(path)
                             stack.append(path)
                         else:
@@ -258,17 +293,18 @@ class Index:
                             counters[result] += 1
                     except OSError as exc:
                         counters["errors"].append({"path": path, "error": str(exc)})
-                for missing in old_children - seen:
+                for missing in old_children.keys() - seen:
                     counters["deleted"] += self._remove_tree(missing)
             self._totals(root)
             final_count = self.db.execute("SELECT COUNT(*) FROM nodes WHERE root=?", (root,)).fetchone()[0]
             counters["deleted"] = previous_count + counters["added"] - final_count
             counters.update(generation=generation, seconds=round(time.perf_counter() - started, 6),
                             root=root, content_reads=0)
-            complete = not counters["errors"] and (not requested or bool(previous["complete"]))
             errors = counters["errors"]
             if requested and previous and not previous["complete"]:
-                errors = json.loads(previous["errors"]) + errors
+                errors = [e for e in json.loads(previous["errors"])
+                          if not any(within(e["path"], start) for start in starts)] + errors
+            complete = not errors
             self.db.execute("UPDATE roots SET generation=?,scanned_ns=?,complete=?,errors=?,stats=? WHERE path=?",
                             (generation, time.time_ns(), complete, json.dumps(errors), json.dumps(counters), root))
         return counters
@@ -287,13 +323,19 @@ class Index:
                     int(row["ino"]), row["mode"], row["nlink"])
         result = None
         try:
+            alias = row["safetensors_alias"]
+            if alias and (not within(alias, row["root"]) or not within(row["path"], row["root"])
+                          or not self._no_link_ancestors(os.path.dirname(alias), row["root"])
+                          or not ai.matches_alias(alias, row["path"])):
+                return None, 0
             before = os.lstat(row["path"])
             if fingerprint(before) != expected or linked(before):
                 return None, 0
             # The extractor checks all path components itself. Repeating that
             # check here made metadata I/O dominate bounded content analysis.
-            result = enrich_file(row["path"], max_bytes=max_bytes)
-            if fingerprint(os.lstat(row["path"])) != expected:
+            result = enrich_file(row["path"], max_bytes=max_bytes, safetensors_alias=alias)
+            if (fingerprint(os.lstat(row["path"])) != expected
+                    or alias and not ai.matches_alias(alias, row["path"])):
                 return None, result.get("bytes_read", 0)
         except OSError:
             return None, result.get("bytes_read", 0) if result else 0
@@ -309,14 +351,13 @@ class Index:
             if retry:
                 self.db.execute("UPDATE nodes SET semantic_status='pending' "
                                 "WHERE kind='file' AND semantic_status IN ('skipped','error')")
-            rows = self.db.execute("SELECT * FROM nodes WHERE kind='file' AND semantic_status='pending' "
-                                   "ORDER BY interest_ns DESC,max(atime_ns,birth_ns,mtime_ns) DESC,path LIMIT ?", (limit,)).fetchall()
             def extracted():
                 # Bound in-flight reads and preserve selected priority order.
                 with ThreadPoolExecutor(max_workers=4, thread_name_prefix="filegnos") as pool:
-                    for start in range(0, len(rows), 32):
-                        batch = rows[start:start + 32]
-                        yield from zip(batch, pool.map(lambda row: self._extract(row, max_bytes), batch))
+                    for rows in ai.pending_batches(self.db, limit):
+                        for start in range(0, len(rows), 32):
+                            batch = rows[start:start + 32]
+                            yield from zip(batch, pool.map(lambda row: self._extract(row, max_bytes), batch))
             for row, (result, bytes_read) in extracted():
                 stats["bytes_read"] += bytes_read
                 if result is None:
@@ -355,58 +396,96 @@ class Index:
             raise ValueError("limit must be 1..1000 and offset nonnegative")
 
     def status(self):
-        with self.lock:
+        with self._snapshot():
             roots = []
             for row in self.db.execute("SELECT * FROM roots ORDER BY path"):
                 r = dict(row)
                 r["errors"], r["stats"] = json.loads(r["errors"]), json.loads(r["stats"])
+                r["exclusions"] = r["stats"].get("exclusions", {})
                 r["complete"] = bool(r["complete"])
                 roots.append(r)
             counts = {r[0]: r[1] for r in self.db.execute("SELECT semantic_status,COUNT(*) FROM nodes GROUP BY semantic_status")}
             apparent = self.db.execute("SELECT COALESCE(SUM(size),0) FROM nodes WHERE kind='file'").fetchone()[0]
-            unique = self.db.execute("SELECT COALESCE(SUM(size),0) FROM (SELECT MAX(size) AS size FROM nodes "
-                                     "WHERE kind='file' GROUP BY dev,CASE WHEN ino='0' THEN path ELSE ino END)").fetchone()[0]
+            unique, allocated, unavailable, unknown = self.db.execute("""
+                SELECT COALESCE(SUM(size),0), COALESCE(SUM(allocated),0),
+                       COUNT(*)-COUNT(allocated), COUNT(fallback)
+                FROM (SELECT MAX(size) AS size, MAX(allocated) AS allocated,
+                        CASE WHEN ino IS NULL OR ino IN ('','0') OR dev IS NULL OR dev=''
+                             THEN path END AS fallback
+                      FROM nodes WHERE kind='file' GROUP BY dev,ino,fallback)""").fetchone()
             return dict(schema_version=1, backend="scandir", native_journal=False, roots=roots,
                         nodes=sum(counts.values()), semantic=counts, apparent_bytes=apparent,
-                        unique_file_bytes=unique, freshness="checkpoint; reconcile to observe external changes")
+                        unique_file_bytes=unique, unique_allocated_bytes=allocated,
+                        unavailable_blocks=unavailable, unknown_identities=unknown,
+                        ollama=ai.ollama_summary(self.db),
+                        freshness="checkpoint; reconcile to observe external changes")
 
     def get(self, path):
-        with self.lock:
+        with self._snapshot():
             result = self._row(self.db.execute("SELECT * FROM nodes WHERE path=?", (canonical(path),)).fetchone())
-            if result:
-                current = result["path"] if result["kind"] == "directory" else result["parent"]
-                result["repository"] = None
-                while current and within(current, result["root"]):
-                    row = self.db.execute("SELECT path,parent,category FROM nodes WHERE path=?", (current,)).fetchone()
-                    if not row:
-                        break
-                    if row["category"] == "repository":
-                        result["repository"] = row["path"]
-                        break
-                    current = row["parent"]
-            return result
+            if not result:
+                return None
+            errors = self.db.execute("SELECT errors FROM roots WHERE path=?", (result["root"],)).fetchone()[0]
+            result.update(usage.coverage(result["path"], json.loads(errors))[0])
+            return code_context.CodeContext(self.db).annotate(result)
 
-    def children(self, path, limit=100, offset=0):
+    def usage(self, path, metric="logical-paths", *, limit=None, offset=0):
+        """Measure all regular files. Only branch, alias and gap details are paged."""
+        self._page(1 if limit is None else limit, offset)
+        with self._snapshot():
+            return usage.aggregate(self.db, canonical(path), metric, limit, offset)
+
+    def children(self, path, limit=100, offset=0, *, metric="logical-paths"):
         self._page(limit, offset)
-        with self.lock:
-            return [self._row(r) for r in self.db.execute("SELECT * FROM nodes WHERE parent=? "
-                    "ORDER BY tree_size DESC,name LIMIT ? OFFSET ?", (canonical(path), limit, offset))]
+        path = canonical(path)
+        with self._snapshot():
+            if metric == "logical-paths":
+                # Preserve the fast path for the default browser view.
+                rows = [self._row(r) for r in self.db.execute("SELECT * FROM nodes WHERE parent=? "
+                        "ORDER BY tree_size DESC,name LIMIT ? OFFSET ?", (path, limit, offset))]
+                if rows:
+                    errors = json.loads(self.db.execute("SELECT errors FROM roots WHERE path=?",
+                                                        (rows[0]["root"],)).fetchone()[0])
+                    for row in rows:
+                        row.update(metric=metric, usage_bytes=row["tree_size"],
+                                   **usage.coverage(row["path"], errors)[0])
+                return rows
+            rows = []
+            for branch in usage.aggregate(self.db, path, metric, limit, offset, children_only=True):
+                row = self._row(self.db.execute("SELECT * FROM nodes WHERE path=?", (branch["path"],)).fetchone())
+                row.update(metric=metric, usage_bytes=branch.pop("bytes"), **branch)
+                rows.append(row)
+            return rows
 
-    def search(self, query="", category=None, limit=100, offset=0):
+    def search(self, query="", category=None, limit=100, offset=0, *,
+               language=None, repository=None, manifest=None, venv=None,
+               cache=None, dependency=None, summary=False):
         self._page(limit, offset)
         if not isinstance(query, str) or len(query) > 4096:
             raise ValueError("query must be a string of at most 4096 characters")
-        with self.lock:
-            return [self._row(r) for r in self.db.execute("SELECT * FROM nodes WHERE instr(lower(path),lower(?))>0 "
-                    "AND (? IS NULL OR category=?) ORDER BY tree_size DESC,path LIMIT ? OFFSET ?",
-                    (query, category, category, limit, offset))]
+        with self._snapshot():
+            return code_context.search(
+                self, query, category, limit, offset, language, summary,
+                repository=canonical(repository) if repository is not None else None,
+                manifest=canonical(manifest) if manifest is not None else None,
+                venv=venv, cache=cache, dependency=dependency)
 
     def relations(self, path, limit=100, offset=0):
         self._page(limit, offset)
         with self.lock:
-            rows = self.db.execute("SELECT * FROM edges WHERE source=? ORDER BY relation,target LIMIT ? OFFSET ?",
-                                   (canonical(path), limit, offset)).fetchall()
-            return [dict(r, evidence=json.loads(r["evidence"])) for r in rows]
+            rows = self.db.execute("""
+                SELECT e.*, b.path AS file FROM edges e JOIN nodes m ON m.path=e.source
+                LEFT JOIN nodes b ON b.path=CASE WHEN e.relation='ollama_blob'
+                    THEN json_extract(e.evidence,'$.blob_path') END AND b.root=m.root AND b.kind='file'
+                WHERE e.source=? ORDER BY e.relation,e.target,e.rowid LIMIT ? OFFSET ?
+                """, (canonical(path), limit, offset))
+            result = []
+            for row in rows:
+                edge = dict(row, evidence=json.loads(row["evidence"]))
+                if edge["relation"] != "ollama_blob":
+                    del edge["file"]
+                result.append(edge)
+            return result
 
     def context(self, path, max_bytes=8192, limit=100):
         """A bounded context map, with symbolic imports rather than resolved calls.

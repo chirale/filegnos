@@ -19,8 +19,10 @@ import struct
 import tokenize
 import tomllib
 
+from .ai import is_manifest, parse_manifest
 
-VERSION = 1
+
+VERSION = 2
 MAX_ITEMS = 512
 MAX_PARSE_BYTES = 1024 * 1024
 _SOURCE = {
@@ -41,6 +43,14 @@ _REQUIREMENT = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 def _label(category, format=None, confidence=0.5, evidence=()):
     return {"category": category, "format": format, "confidence": confidence,
             "evidence": list(evidence)}
+
+
+def _python_path_file(item):
+    return any(part.lower() in {"site-packages", "dist-packages"} for part in item.parent.parts)
+
+
+def _test_context(item):
+    return any(part.lower() in {"test", "tests"} for part in item.parent.parts)
 
 
 def quick_classify(path: str, kind: str, mode: int, size: int,
@@ -64,7 +74,12 @@ def quick_classify(path: str, kind: str, mode: int, size: int,
     if kind != "file":
         return _label("special", confidence=1.0, evidence=["filesystem:non_regular"])
     if suffix in _MODELS:
-        return _label("model_candidate", _MODELS[suffix], .6, ["extension:" + suffix])
+        evidence = ["extension:" + suffix]
+        if suffix == ".pth" and _python_path_file(item):
+            return _label("file", "pth", .5, evidence + ["context:python_packages"])
+        if suffix == ".onnx" and _test_context(item):
+            evidence.append("context:test")
+        return _label("model_candidate", _MODELS[suffix], .6, evidence)
     if name in _MANIFESTS:
         return _label("manifest", suffix.lstrip(".") or name, .85, ["filename:" + name])
     if suffix in _SOURCE:
@@ -239,16 +254,45 @@ def _json_metadata(name, data, result):
     result["metadata"]["parser"] = "json"
 
 
-def _gguf(reader, prefix, result):
+def _gguf(reader, prefix, result, name):
+    # Keep verified fields when later metadata is malformed or out of budget.
+    # Return to the caller for the same final identity checks as a full parse.
+    result.update(_label("model_candidate", "gguf", .7, ["magic:GGUF"]))
+    metadata = result["metadata"]
+    metadata.update(parser="gguf", parser_status="partial", role="unknown",
+                    download_status="unknown", validation="header_only", tensors_read=False)
+    if name.endswith((".partial", ".part", ".incomplete")) or re.search(r"-partial-\d+$", name):
+        metadata["download_status"] = "incomplete"
+        result["evidence"].append("filename:partial_download")
+    try:
+        _gguf_header(reader, prefix, result)
+    except _BudgetExceeded as exc:
+        result["status"] = "skipped"
+        result["evidence"].append("limit:" + str(exc))
+    except ValueError as exc:
+        result["status"] = "error"
+        result["evidence"].append("parse_or_read_error:" + type(exc).__name__)
+    else:
+        metadata["parser_status"] = "complete"
+        if not metadata["tensor_count"] and metadata["role"] == "unknown":
+            metadata["role"] = "metadata_only"
+
+
+def _gguf_header(reader, prefix, result):
     if len(prefix) < 8:
         raise ValueError("truncated_gguf_header")
     version = struct.unpack("<I", prefix[4:8])[0]
     if version not in (2, 3):
         raise ValueError("unsupported_gguf_version")
-    tensor_count, metadata_count = reader.number("Q"), reader.number("Q")
-    result.update(_label("model", "gguf", .95, ["magic:GGUF", "header:version:" + str(version)]))
-    result["metadata"].update(gguf_version=version, tensor_count=tensor_count,
-                              validation="header_only", tensors_read=False)
+    metadata = result["metadata"]
+    metadata["gguf_version"] = version
+    result["evidence"].append("header:version:" + str(version))
+    tensor_count = metadata["tensor_count"] = reader.number("Q")
+    if tensor_count:
+        metadata["role"] = "weights_candidate"
+    metadata_count = metadata["metadata_count"] = reader.number("Q")
+    metadata["metadata_parsed"] = 0
+    result.update(category="model", confidence=.95)
     if metadata_count > 4096:
         raise _BudgetExceeded("metadata_item_budget_exceeded")
     scalar = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i", 6: "f", 7: "?",
@@ -259,14 +303,17 @@ def _gguf(reader, prefix, result):
         raw = reader.exact(length)
         return raw.decode("utf-8") if capture else None
 
-    def value(kind, capture=False, in_array=False):
+    def value(key, kind):
+        capture = key in fields
         if kind in scalar:
             item = reader.number(scalar[kind])
             return item if capture else None
         if kind == 8:
             return string(capture)
-        if kind == 9 and not in_array:
+        if kind == 9:
             subtype, count = reader.number("I"), reader.number("Q")
+            if not tensor_count and key == "tokenizer.ggml.tokens" and subtype == 8 and count:
+                metadata["role"] = "vocabulary"
             if count > 100_000:
                 raise _BudgetExceeded("metadata_array_budget_exceeded")
             if subtype in scalar:
@@ -285,13 +332,14 @@ def _gguf(reader, prefix, result):
         key = string()
         if len(key) > 512:
             raise ValueError("oversized_gguf_key")
-        item = value(reader.number("I"), key in fields)
+        item = value(key, reader.number("I"))
         if key in fields and (type(item) is int or isinstance(item, str) and len(item) <= 256):
-            result["metadata"][fields[key]] = item
+            metadata[fields[key]] = item
+        metadata["metadata_parsed"] += 1
 
 
-def _safetensors(reader, size, result):
-    length = reader.number("Q")
+def _safetensors(reader, size, result, prefix=None):
+    length = reader.number("Q") if prefix is None else struct.unpack("<Q", prefix)[0]
     if length < 2 or length > size - 8:
         raise ValueError("invalid_safetensors_header_length")
     header = json.loads(reader.exact(length))
@@ -316,20 +364,47 @@ def _safetensors(reader, size, result):
         tensors += 1
     result.update(_label("model", "safetensors", .9, ["header:safetensors_json",
                         "format:tensors_not_necessarily_language_model"]))
-    result["metadata"].update(tensor_count=tensors, validation="header_only", tensors_read=False)
+    result["metadata"].update(tensor_count=tensors, validation="header_only", tensors_read=False,
+                              parser="safetensors", parser_status="complete", download_status="unknown",
+                              role="weights_candidate" if tensors else "metadata_only")
     # Deliberately do not infer MLX from tensor format or quantization.
 
 
-def enrich_file(path: str, max_bytes: int = 262144) -> dict:
+def _pth(reader, prefix, size, result):
+    """Distinguish site path configuration from checkpoint hints without loading either."""
+    evidence = ["extension:.pth", "context:python_packages"]
+    result.update(_label("file", "pth", .5, evidence))
+    if prefix.startswith(b"PK\x03\x04") or (len(prefix) >= 2 and prefix[0] == 128 and prefix[1] <= 5):
+        result.update(_label("model_candidate", "pytorch", .6, evidence + ["magic:zip_or_pickle"]))
+        result["metadata"]["role"] = "checkpoint_candidate"
+        return
+    if size > min(reader.budget, 8192):
+        raise _BudgetExceeded("pth_text_budget_exceeded")
+    try:
+        text = (prefix + reader.exact(size - len(prefix))).decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return
+    # Lines are paths, comments, or arbitrary import statements. Never evaluate
+    # statements or retain their contents.
+    if all(char.isprintable() or char in "\r\n\t" for char in text):
+        result.update(_label("configuration", "python-pth", .85, evidence + ["content:text"]))
+        result["metadata"]["role"] = "python_path_configuration"
+
+
+def enrich_file(path: str, max_bytes: int = 262144, *, safetensors_alias=None) -> dict:
     """Extract bounded metadata. Return errors as evidence without storing bodies.
 
     Reads refuse link/reparse components and check the opened file's identity and
     metadata before and after. These checks are best effort under concurrent path
     replacement; this prototype is not a sandbox for adversarial filesystems.
+    The optional verified alias is a parser hint. Only path itself is opened.
     """
     if type(max_bytes) is not int or not 8 <= max_bytes <= MAX_PARSE_BYTES:
         raise ValueError("max_bytes must be between 8 and 1048576")
     item = Path(os.path.abspath(path))
+    alias = Path(safetensors_alias) if safetensors_alias else None
+    if alias and not alias.name.lower().endswith(".safetensors"):
+        raise ValueError("Expected a .safetensors alias")
     result = {"status": "ready", "symbols": [], "relations": [], "metadata": {},
               "evidence": [], "bytes_read": 0}
     if _private_name(item):
@@ -358,7 +433,8 @@ def enrich_file(path: str, max_bytes: int = 262144) -> dict:
             result["metadata"]["mime_hint"] = mime
         if suffix == ".safetensors":
             _safetensors(reader, opened.st_size, result)
-        elif suffix in {".py", ".pyi"} or name in {"pyproject.toml", "package.json", "config.json"}:
+        elif (suffix in {".py", ".pyi"} or name in {"pyproject.toml", "package.json", "config.json"}
+              or is_manifest(item)):
             if opened.st_size > max_bytes:
                 raise _BudgetExceeded("complete_parse_exceeds_budget")
             data = reader.exact(opened.st_size)
@@ -366,12 +442,16 @@ def enrich_file(path: str, max_bytes: int = 262144) -> dict:
                 _python(data, result)
             elif name == "pyproject.toml":
                 _pyproject(data, result)
-            else:
+            elif name in {"package.json", "config.json"}:
                 _json_metadata(name, data, result)
+            else:
+                parse_manifest(item, data, result, MAX_ITEMS)
         else:
             prefix = reader.read(min(8, opened.st_size))
             if prefix[:4] == b"GGUF":
-                _gguf(reader, prefix, result)
+                _gguf(reader, prefix, result, name)
+            elif suffix == ".pth" and _python_path_file(item):
+                _pth(reader, prefix, opened.st_size, result)
             elif prefix[:4] == b"\x7fELF":
                 result.update(_label("program", "elf", .9, ["magic:ELF", "not_runtime_verified"]))
             elif prefix[:4] in {b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf",
@@ -388,6 +468,11 @@ def enrich_file(path: str, max_bytes: int = 262144) -> dict:
                     result.update(_label("program", "pe", .9, ["header:PE", "not_runtime_verified"]))
             elif prefix[:2] == b"#!":
                 result.update(_label("program_candidate", "script", .8, ["magic:shebang"]))
+            elif alias:
+                _safetensors(reader, opened.st_size, result, prefix)
+            elif suffix == ".onnx":
+                result["metadata"]["test_context"] = _test_context(item)
+                result.update(quick_classify(str(item), "file", opened.st_mode, opened.st_size))
         after = os.fstat(fd)
         if _fingerprint(opened) != _fingerprint(after) or _fingerprint(after) != _fingerprint(item.lstat()):
             raise ValueError("file_changed_during_read")
@@ -407,6 +492,9 @@ def enrich_file(path: str, max_bytes: int = 262144) -> dict:
     finally:
         if reader is not None:
             result["bytes_read"] = reader.used
+            if alias:
+                result["metadata"]["safetensors_alias"] = str(alias)
+                result["evidence"].append("alias:extension:.safetensors")
         if fd is not None:
             os.close(fd)
     return result

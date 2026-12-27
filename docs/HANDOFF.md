@@ -22,6 +22,9 @@ The default database is `.filegnos/index.sqlite`, relative to the process workin
 | File | Responsibility |
 |---|---|
 | `filegnos/core.py` | SQLite schema, transactional metadata reconciliation, fingerprints, semantic queue, four bounded extraction workers, queries and compact context maps |
+| `filegnos/paths.py`, `filegnos/usage.py` | Path boundaries, persistent exclusions, branch coverage and regular-file accounting |
+| `filegnos/code_context.py` | Per-path project membership, code filters and AST coverage |
+| `filegnos/ai.py`, `filegnos/engines.py` | Model store references, alias hints, analysis priorities and runtime component evidence |
 | `filegnos/semantic.py` | Metadata classification and bounded static extractors: Python AST, manifests, executable/model headers and selected model configuration |
 | `filegnos/ipc.py` | Bounded read-only JSON-RPC subset over Unix sockets, with native Windows address/accept adapter |
 | `filegnos/cli.py` | Commands, numbered terminal browser, optional polling and server enrichment batches |
@@ -39,14 +42,14 @@ The default database is `.filegnos/index.sqlite`, relative to the process workin
 - Unchanged fingerprints preserve semantic results. A changed extractor version invalidates derived facts. `enrich --retry` requeues skipped/error files, while priority can be raised for a subtree from the browser.
 - Incomplete enumeration retains earlier records below unreadable directories. Transaction rollback preserves the prior checkpoint. Coverage and generation describe saved observations, not guaranteed current disk state.
 - Repository membership is separate from file type. Size, extension, executable flags and model configuration are evidence, not proof of a functioning runtime or compatible model.
-- The API exposes `capabilities`, `status`, `get`, `children`, `search`, `relations` and `context`. Requests cannot execute, change or remove indexed files. The server itself may update its index through explicit polling/enrichment settings.
+- The API exposes `capabilities`, `status`, `get`, `children`, `usage`, `search`, `relations` and `context`. Requests cannot execute, change or remove indexed files. The server itself may update its index through explicit polling/enrichment settings.
 - Logical byte totals, unique-file totals and available allocation information are separate. They are not a guarantee of reclaimable disk space.
 
 ## Known limits
 
 Native NTFS MFT/USN, macOS FSEvents and Linux inotify/fanotify backends are not implemented. Polling, reconciliation and enrichment batches currently delay API responses. The initial inventory is published at transaction commit, not streamed progressively. Offset pagination does not pin a generation.
 
-Only Python gets symbol extraction. Imports are symbolic names, not resolved cross-file edges; the context map uses category/size selection rather than graph ranking. MIME hints use standard-library mappings, not a complete magic database. The terminal browser is line-oriented, and search is a SQLite substring scan. Custom scan exclusions, filesystem boundaries and starvation prevention remain future work.
+Only Python gets symbol extraction. Imports are symbolic names, not resolved cross-file edges; the context map uses category/size selection rather than graph ranking. MIME hints use standard-library mappings, not a complete magic database. The terminal browser is line-oriented, and search is a SQLite substring scan. Exclusions by mount type require Linux mountinfo. A single-filesystem mode and starvation prevention remain future work.
 
 Unix stream sockets were exercised on Windows with the native adapter. CI has also exercised Unix datagrams, POSIX permissions and real symlinks on Linux and macOS; see the linked run in [validation.md](validation.md) for the exact environments and results. Tests skip when link privileges or socket capabilities are unavailable; inspect skips rather than treating them as proof that a transport works. No-follow checks are best effort under concurrent path replacement and are not an adversarial filesystem sandbox.
 

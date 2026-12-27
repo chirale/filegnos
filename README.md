@@ -31,14 +31,21 @@ The runtime has no third-party dependencies. Installing from source uses the bui
 
 ```sh
 python -m filegnos status
+python -m filegnos usage . --metric allocated-unique
+python -m filegnos tree . --metric logical-unique
 python -m filegnos enrich --limit 100
 python -m filegnos find --category model_candidate
+python -m filegnos find --language python --no-venv --no-dependency --no-cache --summary
 python -m filegnos inspect ./filegnos/core.py
 python -m filegnos relations ./filegnos/core.py
 python -m filegnos scan . --changed ./filegnos/core.py
 ```
 
 The portable backend enumerates metadata on each full reconciliation. It reuses semantic results for unchanged files; explicit `--changed` paths narrow the refresh to their parent subtrees. Native MFT/USN, FSEvents and Linux event backends are not implemented yet.
+
+`usage`, `tree` and `browse` share three regular-file metrics. The default `logical-paths` counts every name. `logical-unique` and `allocated-unique` count each known device/inode once in the requested subtree. Check coverage and missing block counts before interpreting the totals. A scan remembers repeated `--exclude PATH` and Linux `--exclude-mount-type TYPE` options for later refreshes. Use `--clear-exclusions` to reset them.
+
+After upgrading an existing index, rescan each root to record Safetensors link hints. The extractor upgrade requeues file analysis. `relations` on an Ollama manifest shows declared digests, layer roles and matching indexed blobs. `find --summary` includes Python AST coverage across all matching paths.
 
 Classifications retain evidence and confidence. Repository membership does not turn every file into source code; file size does not establish model identity; safetensors does not imply MLX compatibility. Extractors inspect Python AST, selected manifests, model metadata and bounded binary headers without executing indexed code or loading tensors.
 

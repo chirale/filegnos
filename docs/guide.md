@@ -59,9 +59,30 @@ python -m filegnos scan . --changed ./filegnos/core.py --changed ./docs/guide.md
 
 Serve prima una scansione non mirata che registri la radice. I percorsi di `--changed` sono relativi alla directory corrente del terminale, non all'argomento `root`. Viene riconciliato ricorsivamente il genitore del percorso, o il più vicino antenato sopravvissuto: questo rileva anche cancellazioni e variazioni dei marcatori di progetto. Una modifica direttamente sotto la radice può dunque comportare una visita dell'intera radice. Gli aggregati delle directory della radice vengono ricalcolati anche in modalità mirata.
 
-La lista fornita dal chiamante non prova che tutti i cambiamenti siano stati osservati. `complete` descrive la copertura della riconciliazione registrata, non certifica che il disco sia immutato dopo quella data. Per recuperare una radice già incompleta usare una scansione completa riuscita. Non c'è ancora un listener del journal che produca automaticamente questa lista.
+La lista fornita dal chiamante non prova che tutti i cambiamenti siano stati osservati. `complete` descrive la copertura della riconciliazione registrata, non certifica che il disco sia immutato dopo quella data. Un refresh mirato aggiorna le lacune dei rami visitati e conserva quelle degli altri rami. Non c'è ancora un listener del journal che produca automaticamente questa lista.
 
 Le scritture di una scansione sono transazionali: i lettori vedono il checkpoint committato. Il primo inventario diventa visibile al commit, non viene pubblicato directory per directory durante il bootstrap. Gli errori di accesso vengono registrati e i sottoalberi già presenti ma non leggibili vengono conservati; non sono trattati come cancellazioni. Interrompere il processo prima del commit conserva il precedente checkpoint.
+
+### Esclusioni persistenti
+
+```sh
+python -m filegnos scan . --exclude ./build --exclude ./dist --enrich 0
+python -m filegnos scan . --changed ./filegnos/core.py
+python -m filegnos scan . --clear-exclusions
+```
+
+`--exclude PATH` esclude un percorso preciso sotto la radice e tutti i suoi
+discendenti. I percorsi relativi partono dalla directory corrente. Su Linux
+`--exclude-mount-type proc --exclude-mount-type sysfs` esclude i mount dei
+tipi indicati secondo `/proc/self/mountinfo`. Gli altri filesystem restano
+inclusi, anche con device diverso. Il comando rifiuta l'esclusione della radice.
+
+Ogni opzione ripetibile sostituisce la propria lista. Le liste omesse restano
+nel checkpoint della radice e valgono anche per `--changed` e `serve --watch`.
+`--clear-exclusions` azzera entrambe prima di applicare nuove opzioni. Se una
+regola o l'insieme dei mount esclusi cambia, il refresh diventa completo.
+`status` e `usage` riportano le esclusioni, che delimitano la popolazione
+osservata e non generano errori di copertura.
 
 ## Che cosa contiene l'indice
 
@@ -94,9 +115,61 @@ Ogni nodo conserva percorso, parent, tipo filesystem, dimensioni, date e identit
 | Dipendenze | `pyproject.toml` e gruppi di dipendenze in `package.json` | Nessuna risoluzione di lockfile, transitive o uso effettivo |
 | Documenti/media/archivi | Estensioni e suggerimento MIME | Nessuna estrazione universale del contenuto |
 
-`inspect` aggiunge il repository antenato più vicino, se presente nel checkpoint. È contesto: un'immagine dentro un repository conserva la sua classificazione di immagine. Le relazioni persistite sono `imports` per gli import Python e `declares_dependency` per i manifest supportati. I target come `python:json` o `pypi:requests` sono riferimenti nominali: non vengono risolti automaticamente al file o alla distribuzione installata.
+`inspect` aggiunge il repository antenato più vicino, se presente nel checkpoint. È contesto: un'immagine dentro un repository conserva la sua classificazione di immagine. Per il codice, le relazioni persistite sono `imports` per gli import Python e `declares_dependency` per i manifest supportati. I target come `python:json` o `pypi:requests` sono riferimenti nominali: non vengono risolti automaticamente al file o alla distribuzione installata.
 
 L'AST Python estrae nomi, tipo e numero di riga di classi/funzioni, oltre agli import. Non costruisce ancora firme complete, grafo delle chiamate, ranking a grafo del contesto o equivalenza semantica. Il numero di simboli/relazioni è limitato e l'eventuale troncamento è riportato nei metadati.
+
+### Sorgenti e dipendenze
+
+```sh
+python -m filegnos find --language python --repository . --no-venv --no-dependency --no-cache --summary
+python -m filegnos find --manifest ./pyproject.toml --dependency --limit 10
+```
+
+Il linguaggio deriva dall'estensione del sorgente e rimane indipendente
+dalla categoria effettiva. Ogni nome ha il proprio contesto, anche quando
+due nomi puntano allo stesso inode. `--repository` seleziona la radice Git
+più vicina, `--manifest` il file manifest di progetto più vicino. A parità
+di directory prevale il primo percorso in ordine lessicografico.
+I filtri booleani hanno anche la forma negativa `--no-…` e sono indipendenti.
+
+- `--venv` riconosce `pyvenv.cfg`, `.venv`, `venv`, `.virtualenv` e `.virtualenvs`.
+- `--dependency` riconosce `node_modules`, `site-packages`, `dist-packages` e `vendor`.
+- `--cache` riconosce directory di cache come `.cache`, `__pycache__` e `.pytest_cache`.
+
+`--summary` affianca alla pagina `nodes` il conteggio di tutti i percorsi
+filtrati. In `summary.ast`, `parsed` su `eligible` dà la copertura AST Python.
+I conteggi di simboli e import riguardano solo gli AST salvati. `truncated`
+conta gli AST con risultati limitati. I filtri consultano il checkpoint
+senza escludere file dall'inventario.
+
+### Depositi e formati IA
+
+Dopo l'aggiornamento dell'estrattore i file tornano in coda. Ripetere
+`scan` su ciascuna radice esistente per acquisire gli alias Safetensors.
+Un symlink `.safetensors` può suggerire il parser per un file regolare
+senza estensione indicizzato nella stessa radice. Filegnos controlla
+l'alias e l'identità del file, poi apre direttamente il percorso regolare.
+
+Per un manifest Ollama in `STORE/manifests/REGISTRO/NAMESPACE/MODELLO/TAG`,
+`relations` espone il digest dichiarato, il ruolo del livello e il file
+regolare corrispondente in `STORE/blobs`, se indicizzato. `status.ollama`
+conta separatamente riferimenti, riferimenti irrisolti e byte dei blob
+unici. Il controllo riguarda il formato del digest. Il contenuto non viene
+riletto per calcolarne l'hash.
+
+`inspect` e `find` mostrano `engine_context` quando nome, posizione o manifest
+collegano eseguibili, installazioni, librerie, livelli o pesi candidati.
+Le librerie conservano la propria categoria. La compatibilità a runtime
+rimane `unknown`. I metadati GGUF separano ruolo, stato del parser e
+indizi di download interrotto. Con un budget insufficiente rimangono
+disponibili le evidenze già lette. Un header completo può appartenere
+a un vocabolario senza tensori o a un download ancora parziale.
+
+I candidati ONNX segnalano la presenza in `test` o `tests`. Per i `.pth`
+in `site-packages` o `dist-packages` il controllo del testo arriva a 8 KiB
+entro il budget per file. Le firme ZIP o pickle sono solo indizi di
+checkpoint. Nessun contenuto viene deserializzato con pickle o eseguito.
 
 ## Stati e approfondimento progressivo
 
@@ -109,7 +182,7 @@ L'AST Python estrae nomi, tipo e numero di riga di classi/funzioni, oltre agli i
 
 Un `ready` non significa «compreso completamente»: un file di tipo sconosciuto può essere stato soltanto controllato nei primi byte. Se il file cambia tra scansione e approfondimento, viene contato come `stale` nel risultato dell'operazione e lasciato in attesa; eseguire una nuova scansione per acquisire i metadati correnti.
 
-La coda ordina prima i file promossi su richiesta, poi usa il massimo fra accesso, creazione disponibile e modifica, dal più recente. Questo segue la priorità temporale proposta, ma non è una misura affidabile dell'interesse dell'utente: date assenti o aggiornate dal sistema possono alterarla. La prevenzione della starvation è uno sviluppo successivo.
+La coda privilegia i file promossi esplicitamente, poi i percorsi nei depositi di manifest, i riferimenti Ollama e gli alias Safetensors, i candidati modello o motore, i blob e `config.json`. Seguono i file da 64 MiB in su e gli altri file. A parità di priorità prevale il più recente fra accesso, creazione disponibile e modifica. La dimensione influisce solo sull'ordine di analisi.
 
 ```powershell
 python -m filegnos enrich --limit 25 --max-bytes 524288
@@ -130,9 +203,41 @@ I symlink e reparse point sono censiti senza seguire i target. L'apertura contro
 
 ## Dimensioni e terminale
 
-`tree_size` somma le dimensioni logiche dei file discendenti. `apparent_bytes` è la somma per percorso; `unique_file_bytes` raggruppa per device/inode dove l'identità è disponibile, riducendo il doppio conteggio degli hard link. `allocated` è disponibile per singolo file soltanto quando il sistema espone `st_blocks`; altrimenti è `null`.
+`usage`, `tree` e `browse` accettano la stessa opzione `--metric`.
+La popolazione comprende i soli file regolari del sottoalbero richiesto.
+Le directory raggruppano i discendenti, i symlink hanno peso zero.
 
-Questi valori non misurano lo spazio certamente recuperabile: sparse file, compressione, reflink, snapshot e link fuori dalle radici richiedono informazioni ulteriori. La vista ad albero usa dimensioni logiche e può quindi contare un hard link più volte. Symlink e oggetti speciali non contribuiscono come file regolari ai totali.
+| Metrica | Misura |
+| --- | --- |
+| `logical-paths` (predefinita) | Lunghezza logica di ogni nome, come `tree_size` e `status.apparent_bytes` |
+| `logical-unique` | Lunghezza una volta per device e inode, come `status.unique_file_bytes` |
+| `allocated-unique` | `st_blocks × 512` una volta per device e inode, come `status.unique_allocated_bytes` |
+
+`usage` esporta JSON completo. I totali per categoria e per ramo sommano
+ciascuno a `total_bytes` per una directory. `--limit` e `--offset` suddividono
+solo i dettagli dei rami, dei nomi alternativi e delle lacune. `truncated`
+segnala dettagli omessi. L'attribuzione nelle viste uniche precede il
+raggruppamento. Prevalgono modelli e motori, poi manifest e sorgenti,
+altre categorie specifiche e infine file generici. A parità prevale il
+percorso lessicograficamente minore. L'attribuzione riparte da capo quando
+si entra in un ramo. `aliases` elenca i nomi alternativi e il nome scelto.
+`shared_bytes` conta una volta gli inode con nomi in più rami immediati.
+Il dato di ciascun ramo include la propria partecipazione e non va sommato.
+
+Le identità ignote si contano per percorso. I blocchi mancanti restano
+fuori dal subtotale allocato. Se due nomi riportano misure diverse dopo un
+refresh mirato, prevale il massimo salvato. Controllare `unknown_identities`,
+`unavailable_blocks`, `inconsistent_identities` e `measurement_complete`.
+La copertura della scansione è distinta. `coverage_complete` e `gaps` segnalano
+le lacune anche quando esistono ancora dati precedenti. Il terminale mostra
+«inaccessibile» per le directory illeggibili. Reflink, compressione e
+snapshot impediscono di dedurre lo spazio recuperabile da questi totali.
+
+```sh
+python -m filegnos usage . --metric allocated-unique
+python -m filegnos tree . --metric logical-unique
+python -m filegnos browse . --metric allocated-unique
+```
 
 ```powershell
 python -m filegnos tree . --limit 30 --offset 0
@@ -144,7 +249,7 @@ python -m filegnos map . --max-bytes 8192
 python -m filegnos browse .
 ```
 
-Il navigatore è una prima interfaccia a righe, portabile, non ancora un'applicazione curses a schermo intero. Mostra 30 elementi per pagina, ordinati per dimensione: numero per entrare/ispezionare, `u` per risalire, `n`/`p` per pagina, `i` per dettagli della directory, `s` per stato, `e` per promuovere il sottoalbero corrente ed elaborare 25 file in attesa, `q` per uscire. Il lotto può proseguire su altri file della coda se quelli del sottoalbero sono esauriti. Non elimina file. La ricerca è disponibile con `find`; il navigatore non offre ancora ricerca interattiva o ordinamento selezionabile.
+Il navigatore è una prima interfaccia a righe, portabile, non ancora un'applicazione curses a schermo intero. Mostra 30 elementi per pagina, ordinati per dimensione: numero per entrare/ispezionare, `u` per risalire, `n`/`p` per pagina, `i` per dettagli della directory, `s` per stato, `e` per promuovere il sottoalbero corrente ed elaborare 25 file in attesa, `q` per uscire. Il lotto può proseguire su altri file della coda se quelli del sottoalbero sono esauriti. Non elimina file. La ricerca è disponibile con `find`; il navigatore non offre ancora ricerca interattiva.
 
 ## API locale
 
@@ -173,8 +278,9 @@ Il protocollo è un sottoinsieme documentato di JSON-RPC 2.0, versione applicati
 | `capabilities` | Nessuno | Versione, trasporti realmente attivi, limiti e metodi |
 | `status` | Nessuno | Radici, generazioni, copertura, errori, conteggi e coda |
 | `get` | `path` | Nodo, dettagli e contesto repository; null se assente |
-| `children` | `path`, `limit`, `offset` | Figli ordinati per dimensione logica |
-| `search` | `query`, `category`, `limit`, `offset` | Sottostringa del percorso e filtro categoria esatta |
+| `children` | `path`, `metric`, `limit`, `offset` | Figli ordinati per la misura scelta |
+| `usage` | `path`, `metric`, `limit`, `offset` | Totali, categorie e dettagli paginati |
+| `search` | `query`, `category`, filtri di contesto, `summary`, `limit`, `offset` | Ricerca e riepilogo AST facoltativo |
 | `relations` | `path`, `limit`, `offset` | Relazioni originate dal file |
 | `context` | `path`, `max_bytes`, `limit` | Mappa compatta con evidenze, simboli e import nominali |
 
@@ -201,7 +307,7 @@ Su POSIX il socket richiede una directory privata dell'utente con modalità `070
 | Terminale | Navigazione a righe, pagine e dettagli | TUI a schermo intero con ricerca, filtri e aggiornamenti live |
 | Integrazione | Package e protocollo utilizzabili separatamente | Adattatori SMoA/depkiller; nessun collegamento automatico attuale |
 
-Il backend attuale visita anche le directory nascoste e gli ambienti di dipendenze; non implementa ancora `.gitignore`, esclusioni personalizzate o una modalità «un solo filesystem». Scegliere radici deliberate. Anche `search` usa per ora una ricerca di sottostringa in SQLite, non un indice full-text/trigrammi: latenza su grandi cataloghi ancora da misurare.
+Il backend attuale visita anche le directory nascoste e gli ambienti di dipendenze; non implementa ancora `.gitignore` o una modalità «un solo filesystem». Scegliere radici deliberate. Anche `search` usa per ora una ricerca di sottostringa in SQLite, non un indice full-text/trigrammi: latenza su grandi cataloghi ancora da misurare.
 
 Un primo adattatore SMoA dovrebbe chiedere candidati modello/runtime, riportare evidenze e freschezza, poi lasciare a SMoA verifica PATH, compatibilità e configurazione. Un adattatore depkiller dovrebbe chiedere radici progetto e file cambiati, mantenendo in depkiller l'analisi dell'uso delle dipendenze. Entrambi devono distinguere `pending`, lacune di copertura e assenza; nessuno deve trattare il checkpoint come prova di presenza corrente senza riconciliazione.
 
