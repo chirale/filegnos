@@ -26,7 +26,10 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Test and require platform capabilities
-        run: python -B tools/check_filegnos.py --require-platform-capabilities --output .filegnos/test-report.json
+        run: >-
+          python -B tools/check_filegnos.py --require-platform-capabilities
+          ${{ runner.os == 'Linux' && '--require linux_uid_isolation' || '' }}
+          --output .filegnos/test-report.json
       - name: Benchmark smoke test
         run: python -B tools/benchmark_filegnos.py --files 100 --output .filegnos/benchmark-smoke.json
       - name: Upload measured results

@@ -25,6 +25,10 @@ CAPABILITY_TESTS = {
     "unix_datagram": [
         "test_filegnos_ipc.IPCTests.test_datagram_when_supported",
     ],
+    "linux_uid_isolation": [
+        "tools.linux_uids.LinuxUIDTests.test_stream",
+        "tools.linux_uids.LinuxUIDTests.test_datagram",
+    ],
     "posix_permissions": [
         "test_filegnos_state.StateTests.test_database_wal_and_shm_are_private_even_with_permissive_umask",
         "test_filegnos_core.CoreTests.test_real_unreadable_directory_preserves_checkpoint",
@@ -95,7 +99,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path(".filegnos/test-report.json"))
     parser.add_argument("--require", choices=sorted(CAPABILITY_TESTS), action="append", default=[],
-                        help="Fail unless all tests for this capability pass (repeatable)")
+                        help="Require a capability (repeatable). linux_uid_isolation starts Docker containers")
     parser.add_argument("--require-platform-capabilities", action="store_true",
                         help="Require stream, hardlinks and races; on POSIX also datagrams, permissions and symlinks")
     args = parser.parse_args(argv)
@@ -106,6 +110,9 @@ def main(argv=None):
             required.update(("unix_datagram", "posix_permissions", "symlinks"))
     started = time.perf_counter()
     suite = unittest.defaultTestLoader.discover(str(ROOT), pattern="test_filegnos*.py")
+    # Docker access is opt-in. The Linux workflow explicitly requires both transports.
+    if "linux_uid_isolation" in required:
+        suite.addTests(unittest.defaultTestLoader.loadTestsFromNames(CAPABILITY_TESTS["linux_uid_isolation"]))
     result = unittest.TextTestRunner(verbosity=2, resultclass=CapabilityResult).run(suite)
     report = build_report(result, required)
     report["completed_at"] = datetime.now(timezone.utc).isoformat()

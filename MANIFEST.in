@@ -3,3 +3,4 @@ recursive-include licenses *.txt
 recursive-include docs *.md *.json
 include test_filegnos_*.py
 include tools/benchmark_filegnos.py
+include tools/check_filegnos.py tools/linux_uids.py

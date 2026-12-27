@@ -96,7 +96,10 @@ reports, and benchmark fixtures out of version control.
 ## Verify a change
 
 Run the full suite, then use the [platform checks](validation.md) to review
-skips and required capabilities. For a small [benchmark](../tools/benchmark_filegnos.py)
+skips and required capabilities. To reproduce Linux CI, add
+`--require linux_uid_isolation` to the first command. The
+[two-UID tests](validation.md#linux-socket-isolation) require Docker.
+For a small [benchmark](../tools/benchmark_filegnos.py)
 and a run at the size of the [historical fixture](guide.md#historical-benchmark),
 write separate reports.
 

@@ -6,8 +6,8 @@ features, inspect the capability report for that run.
 
 ## Run the checks locally
 
-From the repository root, use Python 3.11 or later. The suite and the
-reporting tools use the standard library.
+From the repository root, use Python 3.11 or later. These checks use the
+standard library. The [two-UID check](#linux-socket-isolation) also needs Docker.
 
 ```sh
 python -B -m unittest discover -v -p 'test_filegnos*.py'
@@ -17,8 +17,8 @@ python -B tools/benchmark_filegnos.py --files 100 --output .filegnos/benchmark-s
 ```
 
 The first command runs the suite. The second runs it again and writes a JSON
-report. Both allow skips. The third uses the same strict capability checks
-as CI and writes to the same default report path. It exits with a nonzero
+report. Both allow skips. The third checks the required platform capabilities
+and writes to the same default report path. It exits with a nonzero
 status if the suite fails, no tests run, or a required capability remains
 unverified. To require only specific capabilities, repeat `--require`.
 
@@ -29,6 +29,44 @@ python -B tools/check_filegnos.py --require unix_stream --require unix_datagram
 The 100-file smoke test checks the benchmark workflow and its assertions.
 Keep its output separate from the [historical benchmark](guide.md#historical-benchmark).
 Git ignores local reports under `.filegnos/`.
+
+## Linux socket isolation
+
+The Linux CI jobs also require [two socket tests](../tools/linux_uids.py)
+with distinct UIDs. Run the same checks locally as an ordinary user with
+access to a Linux Docker daemon.
+
+```sh
+python -B tools/check_filegnos.py --require-platform-capabilities --require linux_uid_isolation
+```
+
+For just the two tests, run `python -B -m unittest -v tools.linux_uids`.
+Docker pulls the official Python Alpine image matching the interpreter's
+major and minor version if needed. Each transport runs in a disposable
+container with networking disabled. The tests send the Python sources over
+standard input and store the homes in memory. They mount no host directories
+and create no host accounts.
+
+Each test starts two Filegnos servers with distinct markers in their indexes.
+The clients and servers run as UIDs 10001 and 10002 with no effective Linux
+capabilities. The test sets `umask 000` and runs both configurations.
+
+| Home mode | Primary groups | Expected boundary |
+| --- | --- | --- |
+| `0700` | Separate GIDs 10001 and 10002 | Each user can traverse only their own home. |
+| `0755` | Shared GID 20000 | Both can traverse the homes. Only the owner can enter `.filegnos`. |
+
+In both directions, a search must return only the user's own marker before
+and after an attempt to reach the other socket directly. Linux must return
+`EACCES` from `connect` for streams and `sendto` for datagrams. A timeout,
+missing socket, or unavailable transport fails the test. The stream test
+also checks that `request` rejects the other user's `HOME`. Both tests verify
+ownership, permissions, and socket cleanup at shutdown.
+
+The report records `test_stream` and `test_datagram` separately under
+`linux_uid_isolation`. Both must pass when required. Without
+`--require linux_uid_isolation`, the runner leaves these tests marked
+`not_run` and does not invoke Docker.
 
 ## Read the capability report
 
@@ -42,6 +80,7 @@ without updating the list, the report marks it `not_run`.
 | --- | --- | --- | --- |
 | `unix_stream` | Stream sockets, framing, pagination, SQLite queries, context maps, and reads during scans and enrichment | Required | Required |
 | `unix_datagram` | Datagram round trips, malformed JSON, and an unsupported method | Required | Optional |
+| `linux_uid_isolation` | Cross-user stream and datagram access with separate and shared groups | Required in Linux CI only | Inapplicable |
 | `posix_permissions` | Retention of saved entries under an unreadable directory, socket permissions, and private SQLite, WAL, and SHM files under a permissive umask | Required | Inapplicable |
 | `symlinks` | Recording directory symlinks without descending into them and declining to read through a file symlink | Required | Optional |
 | `hardlinks` | Separate logical byte counts by path and by file identity | Required | Required |
@@ -69,7 +108,8 @@ replace tests with actual links and directory permissions.
 
 The [workflow](../.github/workflows/tests.yml) defines six jobs for pushes,
 pull requests, and manual runs. It pairs Linux, macOS, and Windows with
-Python 3.11 and 3.14. Each job runs the strict check first. If that check
+Python 3.11 and 3.14. Each job runs the strict check first. Both Linux
+jobs add `--require linux_uid_isolation`. If that check
 fails, the benchmark step is skipped. The upload step still attempts to
 collect any reports produced. The configured artifact retention period is
 14 days.

@@ -226,6 +226,11 @@ shared `run` directory. It sets both sockets to `0600`. Before connecting, the
 client checks that the endpoint is a private socket owned by the current
 user. Client checks never create files or change permissions.
 
+The [Linux isolation tests](validation.md#linux-socket-isolation) check
+stream and datagram access in both directions between two unprivileged UIDs,
+including when the accounts share a group. Processes with the same UID share
+access to the index.
+
 The server refuses to replace an existing endpoint. On shutdown it checks
 the device and inode before removing an endpoint it created. After an
 abnormal exit, verify that the server has stopped and the leftover entry
