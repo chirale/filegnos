@@ -1,25 +1,32 @@
-# Priorità di Filegnos
+# Filegnos development priorities
 
-Valutazione delle quattro proposte del [rapporto Linux del 27 dicembre 2026](docs/prova-linux-spazio-e-ia.md)
-aggiunto in `6ea2265`. Il voto da 0 a 999 esprime la priorità di implementazione.
-Ho considerato l'impatto misurato, l'affidabilità delle evidenze e il costo
-di ottenere un risultato verificabile. La soglia di intervento è 800.
+The [initial Linux field report](docs/linux-storage-and-ai.md) identified
+four changes to investigate. The [follow-up runs](docs/linux-storage-and-ai-follow-up.md)
+document the results on the same machine.
 
-| Proposta | Voto | Esito | Motivazione |
-| --- | ---: | --- | --- |
-| 1. Misure di spazio ed export | 970 | [Implementata](docs/guide.md#dimensioni-e-terminale) | Gli hard link incidono per 13,29 GiB. Il checkpoint contiene già i metadati per confrontare le tre misure. |
-| 2. Depositi, contenitori e motori di IA | 925 | [Implementata](docs/guide.md#depositi-e-formati-ia) | I 20 GGUF sfuggiti alla classificazione iniziale valgono 163,46 GiB. Firme e manifest forniscono indizi verificabili con letture limitate. |
-| 3. Sorgenti e dipendenze | 875 | [Implementata](docs/guide.md#sorgenti-e-dipendenze) | Fra i sorgenti, 65.203 percorsi attraversano `node_modules` e 150.930 attraversano `site-packages`. Il contesto si può filtrare sull'indice. |
-| 4. Copie identiche e spazio recuperabile | 740 | Da fare | Il confronto ha letto 203,16 GiB. In tre coppie su quattro entrambi i file hanno zero byte esclusivi secondo Btrfs. |
+## Open work
 
-## Da fare sotto gli 800 punti
+- [ ] **Add optional content comparison for duplicate files.** Keep routine
+  disk accounting based on file identity. For an explicit content check,
+  group distinct inodes by file size and compute SHA-256 digests only for
+  groups with multiple candidates. Check identity, size, and timestamps
+  before and after each read. Invalidate cached digests when these change.
+  Report logical bytes with matching digests separately from shared extents
+  where the filesystem exposes them. Leave reclaimable space unknown when
+  there is insufficient evidence.
+- [ ] **Test duplicate reporting** with hard links, independent copies, files
+  modified during comparison, and reflinks or snapshots on filesystems
+  that support them.
 
-- [ ] **4 · 740/999 — Verifica facoltativa delle copie identiche.**
-  Conservare il conteggio economico per inode. Su richiesta, raggruppare
-  gli inode distinti per lunghezza, calcolare SHA-256 solo per i gruppi
-  candidati e verificare identità, dimensione e timestamp prima e dopo
-  la lettura. Riutilizzare i digest finché i metadati restano validi.
-  Riportare separatamente byte logici duplicati ed extent condivisi, dove
-  osservabili. Lasciare lo spazio recuperabile sconosciuto quando mancano
-  prove sufficienti. Verificare hard link, copie indipendenti, file modificati
-  durante il confronto e reflink o snapshot su filesystem compatibili.
+The original external comparison read 203.16 GiB. For three of the four
+pairs with matching digests, Btrfs reported zero exclusive bytes for both
+files. This is why a duplicate file count alone cannot predict how much
+space deletion would free.
+
+## Implemented since the initial report
+
+| Capability | Observation that motivated it |
+| --- | --- |
+| [Disk usage metrics and JSON output](docs/guide.md#disk-usage) | Counting every name added 13.29 GiB to the apparent size of regular files. |
+| [Model store, container, and runtime identification](docs/guide.md#model-files-and-runtimes) | The initial classification missed 20 GGUF files totaling 163.46 GiB. Header checks and manifest references provided additional evidence. |
+| [Source and dependency filters](docs/guide.md#source-code-and-projects) | Of the source paths, 65,203 included `node_modules` and 150,930 included `site-packages`. Filtering on project context helps narrow the search. |

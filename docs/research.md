@@ -1,128 +1,186 @@
-# Un indice semantico locale del filesystem
+# Design notes for a local filesystem index
 
-Ricerca e proposta: 26 dicembre 2026. Le fonti sono documentazione dei progetti e dei sistemi operativi; i punteggi sono una valutazione progettuale esplicita, non un benchmark né una validazione di mercato. Il prototipo Filegnos ora ha un repository autonomo: i comandi e le capacità effettivamente implementate sono descritti nella [guida operativa](guide.md). Le sezioni architetturali seguenti includono sviluppi proposti, non soltanto funzionalità già presenti.
+A developer searching for a Python definition may find a copy in a virtual
+environment before the one in the working tree. An agent looking for a model
+may need to follow several manifests to the same blob, whose name gives no
+clue to its format. Each tool that starts from a directory listing has to
+recover that context.
 
-## Verdetto
+Filegnos keeps the inventory and the evidence behind its classifications in
+SQLite. A terminal user and a local client can query the same observations,
+check which paths the scan covered, and decide what still needs a direct read.
+The [guide](guide.md) covers the commands. These notes explain the design,
+its limits, and the work that would be needed to support native change tracking.
 
-L'idea risolve un problema reale di SMoA e depkiller: entrambi scoprono file e ricavano significati, ma ripetono parte del lavoro e conservano evidenze differenti. Il prodotto utile è un **indice locale persistente, interrogabile e verificabile**, con una vista da terminale. La parte distintiva è collegare oggetti e significati — progetto, sorgente, ambiente, modello, runtime — indicando origine, freschezza e limiti di ogni conclusione.
-
-La velocità da sola non basta a differenziarlo. Everything, plocate, ncdu e gdu coprono già molto bene inventario, ricerca di nomi e spazio occupato. Spotlight offre già estrazione estensibile di metadati. L'opportunità è un contratto comune per programmi e agenti: «quali modelli sono qui?», «a quale progetto appartiene questo file?», «quale evidenza suggerisce che questo sia un runtime?», «quali simboli sono cambiati?». Non serve un LLM per il primo livello.
-
-## Cosa esiste già
-
-| Soluzione | Capacità rilevante documentata | Cosa riusare come principio | Spazio per questo progetto |
-|---|---|---|---|
-| [Everything](https://www.voidtools.com/support/everything/indexes/) | Indice di nomi, percorsi e proprietà opzionali; USN per cambiamenti NTFS | Inventario economico e aggiornamento dal journal | Evidenze semantiche di progetto, modello e codice condivise fra consumatori |
-| [plocate](https://plocate.sesse.net/) | Indice invertito a trigrammi per restringere le ricerche; risultati filtrati secondo visibilità dei percorsi | Query indicizzate e rispetto dei permessi | Classificazione, relazioni e aggiornamenti oltre il nome |
-| [ncdu](https://dev.yorhel.nl/ncdu/man) | Navigazione terminale, import/export, dimensione apparente e uso disco, gestione degli hard link | UI semplice, conteggi definiti, snapshot riapribile | Servizio persistente e analisi semantica |
-| [gdu](https://github.com/dundee/gdu) | Analizzatore di spazio con interfaccia console, scritto in Go | Baseline prestazionale da misurare sullo stesso dataset | Grafo ed evidenze condivisi fra applicazioni |
-| [Watchman](https://facebook.github.io/watchman/docs/troubleshooting.html) | Monitoraggio dei cambiamenti e ricostruzione quando perde sincronizzazione | Overflow e perdita di eventi devono invalidare la fiducia nel delta | Classificazione e API di inventario sopra il monitoraggio |
-| [Spotlight](https://developer.apple.com/library/archive/documentation/Carbon/Conceptual/MetadataIntro/MetadataIntro.html) | Ricerca per metadati e importatori estensibili | Estrattori specializzati separati dall'indice | Contratto portabile, locale, esplicito su copertura e relazioni di sviluppo |
-| [Aider repo map](https://aider.chat/docs/repomap.html) | Simboli e firme, grafo di dipendenze, selezione entro un budget | Restituire contesto rilevante e limitato | Estendere il perimetro ai file non sorgente senza promettere comprensione universale |
-| [TreeMap Disk Visualizer](https://github.com/Prithvi-Web/TreeMap-Disk-Visualizer) | Visualizzazione spazio, storia, proprietà applicative; interfaccia web/desktop e nucleo Rust | Separare scansione, aggregati e presentazione | Interfaccia terminale e API come prodotto principale |
-
-Queste righe confrontano le capacità documentate pertinenti, non affermano che ogni concorrente sia privo di tutte le altre funzioni.
-
-## Correzioni alle ipotesi iniziali
-
-**Non esiste una FAT universale consultabile.** NTFS usa la MFT; Microsoft espone `FSCTL_ENUM_USN_DATA` per enumerare dati relativi ai record MFT e `FSCTL_READ_USN_JOURNAL` per i cambiamenti. Il journal è un'ottimizzazione concreta rispetto alla scansione completa. Accesso, filesystem supportato e privilegi vanno rilevati. Le strutture restituite non sono un indice semantico né sostituiscono necessariamente tutte le letture di metadati. [Enumerazione NTFS](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-fsctl_enum_usn_data), [change journal](https://learn.microsoft.com/en-us/windows/win32/fileio/change-journals).
-
-**Un repository non contiene necessariamente solo codice.** `.git` può essere anche un file, come nei worktree; esistono repository bare. Il marcatore stabilisce una relazione `belongs_to_project`, senza trasformare immagini, pesi e database in sorgenti. La documentazione Git descrive queste forme. [Repository layout](https://git-scm.com/docs/gitrepository-layout).
-
-**Dimensione, estensione e bit eseguibile sono indizi distinti.** Un grande file può essere un video o un'immagine disco; uno script eseguibile non certifica un motore funzionante. Salvare `mime_guess`, `format`, `role`, `evidence` e `confidence` separatamente. La specifica Shared MIME-info combina nomi e contenuti; conviene adottare la sua terminologia e poter integrare un database MIME, senza chiamare conforme un semplice dizionario di estensioni. [Shared MIME-info](https://specifications.freedesktop.org/shared-mime-info/latest/).
-
-**GGUF e MLX appartengono a livelli diversi.** GGUF è un formato; MLX è un framework, e MLX-LM usa modelli organizzati con configurazioni e pesi. Un `.safetensors` non dimostra da solo compatibilità MLX. Identificare prima il contenitore, poi cercare metadati e struttura del pacchetto; compatibilità e corretta esecuzione restano una verifica separata. [GGUF](https://huggingface.co/docs/hub/gguf), [MLX-LM](https://github.com/ml-explore/mlx-lm).
-
-**Le date non sono una prova di rilevanza.** La creazione può non essere disponibile, `ctime` su Unix significa cambiamento di stato, e `atime` dipende dal filesystem e dalle politiche di montaggio. Il programma stesso può influenzare gli accessi. Conservare valori mancanti e provenienza, usare domanda dell'utente e modifiche recenti come priorità, accesso/creazione come segnali secondari. [Campi e disponibilità di statx](https://man7.org/linux/man-pages/man2/statx.2.html).
-
-## Architettura proposta
+## How the index works today
 
 ```text
-backend metadati / journal / scansione portabile
-                     |
-       inventario persistente + stato di copertura
-                     |
-          coda di approfondimento con budget
-             /              |              \
-       MIME/formati    progetti/modelli    simboli/import
-             \              |              /
-                fatti ed archi con evidenza
-                     |
-            query/API locale + navigatore TUI
-                     |
-                 SMoA / depkiller
+Directory walk and file metadata
+             |
+             v
+SQLite inventory and scan coverage -----> CLI, terminal browser, local API
+             |                                          ^
+             v                                          |
+Pending regular files --> bounded reads --> saved evidence and relationships
 ```
 
-La prima passata acquisisce percorsi, tipo filesystem, identità disponibile, dimensioni e date. Deve poter rispondere prima che finisca l'analisi dei contenuti. La seconda fase legge soltanto file selezionati con limiti espliciti di byte e numero di elementi. La terza approfondisce manifest, configurazioni e sorgenti supportati. Le richieste dei client aumentano la priorità di un sottoalbero; un meccanismo di invecchiamento evita di ignorare per sempre i file vecchi.
+1. **Inventory.** A scan records paths, file types, sizes, timestamps, and
+   available file identifiers. The first classification uses metadata such
+   as names and directory entries. The scan commits before the CLI starts
+   its optional content analysis. Use `scan ROOT --enrich 0` to stop there.
+2. **Enrichment.** Workers read selected regular files within a per-file byte
+   limit. A Python source file must fit in the budget for a full parse. A GGUF
+   header can yield useful fields even when the remaining metadata exceeds
+   the budget. The browser can raise the priority of a subtree. Queries over
+   the socket cannot change priorities.
+3. **Queries.** Clients can filter paths, inspect a classification, follow
+   recorded relationships, or request a compact map. Queries read the saved
+   inventory. Opening a source file to verify a proposed edit is a separate
+   step for the client.
 
-Ogni osservazione dovrebbe contenere almeno origine, versione dell'estrattore, fingerprint dei metadati, data dell'osservazione, stato completo/parziale/errore e motivazione. I punteggi di confidenza sono ordinali, non probabilità calibrate. Una query deve poter distinguere «assente» da «non ancora analizzato» e «ultima scansione incompleta».
+### What the evidence supports
 
-### Persistenza e checkpoint corretti
+| Observation | Supported interpretation | What still needs checking |
+| --- | --- | --- |
+| A directory has a child named `.git` | Filegnos marks a likely working tree. [Git allows a file or directory at this path](https://git-scm.com/docs/gitrepository-layout). | The marker alone cannot validate a repository or identify every bare repository. Each file keeps its own classification. |
+| A supported manifest declares a package and a parsed Python file imports a module | The index records separate `declares_dependency` and `imports` relationships. | A module name may differ from the package name. Missing imports in the analyzed subset cannot establish that a dependency is safe to remove. |
+| A file has a model extension or a recognizable header | The extension suggests a candidate. Header checks can identify the container and extract selected metadata. | A tensor count cannot establish that the weights are complete or that a given runtime can load them. |
+| A file has a known engine name and executable characteristics | The evidence can identify a possible inference engine. | A successful launch and compatibility with a specific model require separate tests. |
 
-SQLite è una scelta adatta al prototipo: schema versionato, indici su parent, tipo e priorità, transazioni per lotti e un solo writer. WAL permette lettori concorrenti al writer, ma non elimina il vincolo di un writer alla volta e richiede database locale; evitare un database WAL condiviso su rete. Il checkpoint SQLite del WAL è diverso dal checkpoint applicativo che identifica fino a quale evento l'inventario è aggiornato. [SQLite WAL](https://sqlite.org/wal.html).
+`quick` preserves the initial classification. The effective classification
+can change after enrichment. Check `evidence`, `semantic_status`, and the
+extractor's metadata before interpreting `confidence`. The scores are
+heuristics without a calibrated probability scale. For example, an explicit
+MLX field in a configuration file records a claim by that file. Filegnos
+does not run MLX to validate it.
 
-Per un backend con journal durabile: conservare insieme identità del volume, identità/generazione del journal e cursore; applicare mutazioni e avanzamento del cursore nella stessa transazione. Enumerare e riprodurre gli eventi intercorsi prima di dichiarare il bootstrap completato. Un evento suggerisce cosa ricontrollare: rename, sostituzione atomica e aggiornamenti multipli richiedono riconciliazione dell'oggetto e dei suoi percorsi. Identità e nome sono entità distinte; un hard link è un altro nome dello stesso oggetto.
+The index also separates **path context** from **file identity**. Two hard
+links can put the same file under different project roots. A source filter
+must respect each path's context, while a unique-byte total should count a
+known device/inode pair once within the requested subtree. Neither
+identity nor allocated block counts establish which blocks a deletion would
+free. See the [disk usage guide](guide.md#disk-usage) for the available metrics.
 
-Per il fallback portabile: ripetere l'enumerazione dei metadati e riusare analisi dei file invariati. Questo è **approfondimento incrementale**, non una scansione di soli delta: il costo dell'enumerazione resta proporzionale agli oggetti visitati. Non saltare ricorsivamente una directory solo perché il suo `mtime` è invariato: una modifica al contenuto di un file discendente non richiede una modifica della directory antenata. Dimensione e timestamp riducono le letture ma non costituiscono una prova crittografica dell'identità del contenuto; rendere disponibile una riconciliazione esplicita.
+### What changes invalidate a result?
 
-Nessuna cancellazione in massa dell'indice dopo un errore di accesso: rimuovere i record non più presenti soltanto per porzioni enumerate con successo. In caso di scansione interrotta conservare l'ultima generazione valida, oppure indicare chiaramente la copertura parziale. Un cursore del journal scaduto, volume sostituito o overflow impone una nuova riconciliazione.
+Filegnos compares the saved size, `mtime`, `ctime`, device, inode, mode, and
+link count of a regular file against the next observation.
+A matching fingerprint allows reuse of earlier analysis but cannot prove
+byte-for-byte equality. An extractor version change invalidates derived
+results even if the files stayed the same.
 
-### Backend per piattaforma
+Timestamps serve different purposes. On Linux, `ctime` records a status
+change, creation time may be unavailable, and mount options affect access
+time updates. Reading a file can itself affect its access time. Filegnos uses
+recency to prioritize work. Queue order does not measure relevance to a query.
+See the [Linux inode documentation](https://man7.org/linux/man-pages/man7/inode.7.html).
 
-| Sistema | Bootstrap e aggiornamento raccomandati | Limite da esporre |
-|---|---|---|
-| Windows/NTFS | Enumerazione MFT tramite API documentate, metadati aggiuntivi, replay USN | Privilegi, journal rimosso/troncato, volumi non NTFS; fallback esplicito |
-| macOS | Enumerazione portabile, FSEvents per volume con UUID/event ID; Spotlight come fonte facoltativa | Eventi aggregati o persi, storia indisponibile, copertura Spotlight non coincidente con inventario |
-| Linux | Enumerazione, inotify per radici selezionate; fanotify come backend separato dove supportato | inotify non è ricorsivo né un journal durabile; riavvio/offline e overflow richiedono riconciliazione |
-| Rete/rimovibili/altri FS | Enumerazione e riconciliazione periodica con budget | Latenza, disconnessioni, identità e timestamp differenti; indicare dati obsoleti |
+A full scan still walks the directory tree. Editing a file need not change
+the modification time of its parent directory. Skipping entire subtrees
+based on that timestamp could miss edits. With `--changed`, the caller
+supplies the paths to reconcile. The scanner normally revisits their parent
+subtrees, which can include many siblings. It can start higher for a missing
+directory or a newly created path, and changes to exclusions can force a
+full scan. Recomputing totals and checking aliases can also involve the
+rest of the root.
 
-Apple raccomanda stream per disco quando serve persistenza e prevede una nuova scansione dopo perdita degli eventi. Watchman tratta analogamente l'overflow come perdita di sincronizzazione. fanotify può monitorare oggetti di un filesystem montato, ma ha capacità e requisiti propri: non è un sostituto portabile automatico. [FSEvents](https://developer.apple.com/library/archive/documentation/Darwin/Conceptual/FSEvents_ProgGuide/UsingtheFSEventsFramework/UsingtheFSEventsFramework.html), [UUID dello stream](https://developer.apple.com/documentation/coreservices/1444453-fseventscopyuuidfordevice), [inotify](https://man7.org/linux/man-pages/man7/inotify.7.html), [fanotify](https://man7.org/linux/man-pages/man7/fanotify.7.html), [Watchman](https://facebook.github.io/watchman/docs/troubleshooting.html).
+The database can hold several disjoint roots. Filegnos rejects overlapping
+roots. If a directory cannot be enumerated, the index retains earlier
+observations under that directory and records a coverage gap. A transaction
+that rolls back leaves the prior checkpoint in place. If a file disappears
+or fails a fingerprint check during enrichment, the batch counts it as
+`stale` and leaves it pending. Rescan the affected path before retrying.
 
-### API e terminale
+A root's `generation` advances when a scan commits. Enrichment can change
+results without advancing that number. A complete scan describes the
+configured scope at scan time. It cannot guarantee that every file has
+been analyzed or that a later lookup reflects the current disk state.
 
-Usare `AF_UNIX/SOCK_STREAM` per query paginate e risposte grandi, con framing documentato, limiti di messaggio, timeout, identificatore richiesta e versione del protocollo. JSON-RPC 2.0 è un'opzione standard indipendente dal trasporto; se si implementa soltanto un sottoinsieme, dichiararlo invece di promettere conformità completa. Il framing dei messaggi è una scelta aggiuntiva rispetto a JSON-RPC. [Specifica JSON-RPC](https://www.jsonrpc.org/specification).
+### Storage and local access
 
-`SOCK_DGRAM` è utile per richieste/notifiche piccole dove disponibile; non è intrinsecamente più veloce per ogni carico. Su Linux i datagrammi Unix preservano confini e ordine e sono affidabili a livello di trasporto; servono comunque gestione delle code, timeout, limiti e freschezza applicativa. Microsoft documenta supporto nativo stream e assenza di datagrammi nella propria introduzione di AF_UNIX: verificare la capacità reale a runtime e non promettere DGRAM su Windows. [Unix sockets](https://man7.org/linux/man-pages/man7/unix.7.html), [AF_UNIX su Windows](https://devblogs.microsoft.com/commandline/af_unix-comes-to-windows/).
+Keep the SQLite database on a local filesystem. [SQLite write-ahead
+logging](https://sqlite.org/wal.html) allows concurrent readers and one
+writer at a time. A SQLite WAL checkpoint copies committed changes into the
+database file. A Filegnos checkpoint is the saved inventory with its scan
+generation and coverage.
 
-Il socket appartiene all'utente, in una directory privata; non va pubblicato un indice ottenuto con privilegi più ampi a client meno privilegiati. Le query espongono generazione e stato di copertura. Il terminale mostra dimensione, ruolo, evidenza e avanzamento, consente entra/esci, ordinamento, ricerca e richiesta di approfondimento. Non occorre una UI web.
+The default database is `.filegnos/index.sqlite` under the working
+directory. The server handles polling, enrichment, and requests in the
+same loop. A long scan or enrichment batch can delay responses.
 
-Distinguere dimensione logica, blocchi allocati disponibili e byte unici per identità. Sparse file, compressione, hard link, reflink e snapshot rendono scorretto promettere che la somma dei file equivalga esattamente allo spazio recuperabile. ncdu è un buon riferimento per descrivere queste differenze. [Manuale ncdu](https://dev.yorhel.nl/ncdu/man).
+The [local API](api.md) supports a read-only subset of JSON-RPC over Unix
+domain sockets. Use the stream transport for paginated queries and check
+`capabilities` before using optional datagrams. Separate requests can see
+different data. For a reproducible export, query a fixed checkpoint with
+no active writers.
 
-## Collegamento ai due progetti
+Keep both the database and socket directory private. Older paths and derived
+metadata can remain visible after access to a directory changes. Run the
+scanner with the same privileges as its intended clients.
 
-In SMoA, `path_inventory.py` distingue presenza e precedenza in PATH dal funzionamento del runtime; `model_inventory.py` legge metadati GGUF con limiti senza caricare tensori. L'indice comune può fornire candidati ed evidenze già acquisite, lasciando a SMoA la compatibilità e la verifica dell'esecuzione.
+## Design choices informed by other tools
 
-depkiller dichiara un'analisi statica di metadati Python e sorgenti, con risultati compatti e snapshot riutilizzabili. Il servizio comune può fornire radici progetto, file cambiati, simboli/import e provenienza; la decisione su una dipendenza resta nel dominio di depkiller. Filegnos è ora un package autonomo con protocollo versionato; deve restare indipendente dall’orchestratore SMoA per evitare dipendenze circolari.
+These comparisons describe design choices only. Relative performance would
+require a controlled benchmark.
 
-Per la mappa del codice iniziare con AST Python e manifest supportati. In seguito estrattori Tree-sitter per linguaggi selezionati; un indice universale deve ammettere file con sola metadatazione. Aider mostra il valore del grafo e della selezione entro un budget, non una tecnica che risolve automaticamente la semantica di qualunque formato. [Repo map](https://aider.chat/docs/repomap.html).
+| Design question | Relevant precedent | Implication for Filegnos |
+| --- | --- | --- |
+| How can name searches avoid scanning every path? | [plocate](https://plocate.sesse.net/) narrows candidates with an inverted trigram index. | Measure the current SQLite substring search on large inventories before adding another index. |
+| Where should format knowledge live? | Apple's [Spotlight design](https://developer.apple.com/library/archive/documentation/Carbon/Conceptual/MetadataIntro/MetadataIntro.html) separates metadata importers from search. | Keep format-specific parsing separate from inventory collection. A file can be useful with metadata alone. |
+| How should a browser account for hard links? | [ncdu](https://dev.yorhel.nl/ncdu/man) distinguishes apparent size, disk usage, and shared hard links. | Compare the same set of regular files and the same accounting rules. The [Linux follow-up](linux-storage-and-ai-follow-up.md) documents changes between scans. |
+| What should fit in a small code map? | [Aider](https://aider.chat/docs/repomap.html) ranks repository relationships and uses a token budget. | Filegnos orders entries by category and apparent size and limits serialized bytes. Measure whether small, relevant files fall outside the [map](guide.md#context-maps). |
 
-## Valutazione da 0 a 999
+## Proposed native backends
 
-La scala misura attrattiva del progetto definito, non qualità del codice ancora da produrre. I valori esprimono giudizio, con incertezza almeno di alcune decine di punti: 912 non dimostra una superiorità misurata rispetto a 900.
+The current scanner uses `os.scandir`. The server's `--watch` option polls
+roots. The following designs would require new backends and recovery tests.
 
-| Criterio | Massimo | Idea iniziale | Prima rifinitura | Proposta finale |
-|---|---:|---:|---:|---:|
-| Utilità per problemi concreti | 200 | 180 | 185 | 190 |
-| Differenziazione rispetto agli strumenti esistenti | 100 | 65 | 75 | 83 |
-| Fattibilità e perimetro sostenibile | 150 | 105 | 125 | 135 |
-| Correttezza, freschezza e gestione delle lacune | 150 | 90 | 120 | 140 |
-| Interoperabilità e integrazione | 100 | 70 | 85 | 95 |
-| Strategia prestazionale verificabile | 150 | 105 | 115 | 132 |
-| Privacy e controllo dei contenuti | 100 | 90 | 93 | 95 |
-| Adozione e manutenzione | 49 | 37 | 40 | 42 |
-| **Totale** | **999** | **742** | **838** | **912** |
+| Platform | Proposed source of changes | When to fall back to enumeration |
+| --- | --- | --- |
+| Windows with NTFS | Evaluate [MFT record enumeration](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-fsctl_enum_usn_data) for the initial inventory and [USN journal reads](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-fsctl_read_usn_journal) for updates. [Everything](https://www.voidtools.com/support/everything/indexes/) uses the journal to monitor indexed NTFS volumes. | Access is unavailable, the journal has been replaced, or the saved position has expired. |
+| macOS | Start with a directory walk. Save the volume identity and last processed event ID for a [per-disk FSEvents stream](https://developer.apple.com/library/archive/documentation/Darwin/Conceptual/FSEvents_ProgGuide/UsingtheFSEventsFramework/UsingtheFSEventsFramework.html). | Revisit affected subtrees on coalesced events. Rescan monitored directories after dropped events or loss of event history. |
+| Linux | Use [inotify](https://man7.org/linux/man-pages/man7/inotify.7.html) watches for selected directories. Evaluate [fanotify](https://man7.org/linux/man-pages/man7/fanotify.7.html) separately for mount or filesystem monitoring where supported. | inotify directory watches are nonrecursive. Reconcile after downtime, queue overflow, or gaps in watch coverage. |
+| Removable media and network shares | Retain periodic directory walks with explicit work limits and a local database. | Recheck volume identity and coverage after a disconnect before reusing prior observations. |
 
-Il passaggio **742 → 838** deriva da backend per sistema operativo, separazione inventario/semantica, fallback dichiarato, classificazioni con evidenze e riuso persistente. Elimina le ipotesi di FAT universale, modello identificato dalla sola dimensione e aggiornamenti sempre perfetti.
+A durable journal would need a recovery protocol. Save a starting position
+before the initial walk. Replay intervening changes before marking the
+inventory current through a given position. Commit the volume identity,
+journal identity, cursor, and corresponding index updates together. A rename
+can affect two directories, and an atomic replacement can change which file
+a path names. Use events to locate paths that need another observation.
 
-Il passaggio **838 → 912** aggiunge consumatori concreti SMoA/depkiller, invarianti di recupero, API versionata, budget di analisi, priorità su richiesta, test di copertura e criteri prestazionali riproducibili. L'obiettivo commerciale o l'adozione reale non sono ancora validati. La maturità del primo prototipo va valutata separatamente e non eredita automaticamente questo voto.
+If the backend can no longer account for every change since the saved
+position, record the gap and rescan the affected scope. [Watchman's
+recrawl procedure](https://meta.github.io/watchman/docs/troubleshooting)
+illustrates this recovery strategy.
 
-## Prove necessarie prima di chiamarlo «iperveloce»
+## Evaluation plan
 
-1. Dataset riproducibili da 10 mila, 100 mila e 1 milione di entry; includere molti file piccoli, modelli grandi/sparse, alberi profondi e hard link. Annotare hardware, filesystem, versione OS, antivirus, cache calda/fredda e privilegi.
-2. Separare tempo al primo risultato, bootstrap completo, riapertura checkpoint, riconciliazione senza modifiche, aggiornamento di 100 file, latenza query p50/p95, RAM, dimensione DB e byte effettivamente letti.
-3. Confrontare con `scandir`/`du`, ncdu e gdu a parità di metadati richiesti; Everything soltanto per la parte comparabile di nomi/metadati su Windows. Non confrontare una query su indice caldo con una scansione a freddo.
-4. Verificare rename, delete, sostituzioni atomiche, directory negate, interruzione durante commit, volume offline, overflow, link/junction e file che cambiano durante la lettura. Una scansione incompleta non deve produrre falsi «tutto aggiornato».
-5. Misurare precisione delle etichette con un corpus annotato: `.git` file, repository con media, `.safetensors` non MLX, file grandi non modelli, eseguibili rinominati. Separare rilevamento formato, ruolo ipotizzato e compatibilità verificata.
-6. Obiettivi iniziali da validare, non promesse: query paginate su indice caldo p95 sotto 100 ms; nessuna rilettura di contenuti invariati in una riconciliazione ordinaria; zero perdita di record validi per una directory non leggibile; elaborazione del delta proporzionale alle modifiche soltanto dove il backend garantisce un journal valido.
+The [historical benchmark](guide.md#historical-benchmark) covers one
+warm-cache run. The following tests would address different questions.
 
-Un prototipo Python con SQLite è adatto a validare contratto e correttezza, coerentemente con entrambi i progetti. Per milioni di oggetti, decidere se spostare enumerazione e aggregazioni in Rust/Go soltanto dopo profiling. Il principale vantaggio atteso viene dal non ripetere il lavoro e dal controllare l'I/O, prima ancora del linguaggio o del tipo di socket.
+1. **Scale and latency.** Build reproducible fixtures with 10,000, 100,000,
+   and 1 million entries. Include small files, large sparse files, deep
+   trees, and hard links. Record hardware, filesystem, OS, permissions,
+   background scanning, and cache state. Report initial scan time, time to
+   the first usable result, enrichment time, reopen time, median and 95th
+   percentile query latency, peak memory, database size, and bytes read.
+2. **Reuse.** Compare an unchanged refresh with a controlled set of 100
+   edits. Report entries visited separately from files reparsed. Match
+   cache state and scope when comparing against a directory walk or a
+   disk usage tool.
+3. **Recovery.** Test renames, deletions, atomic replacement, unreadable
+   directories, interrupted writes, links, and files modified during a
+   read. For future backends, include volume changes and event loss.
+   Check the resulting paths and coverage flags against an independent
+   inventory.
+4. **Classification.** Label a corpus that includes Git worktrees, media
+   in repositories, large files unrelated to models, renamed executables, and
+   Safetensors files from different frameworks. Report precision and
+   recall separately for container formats and candidate roles.
+5. **Agent workflows.** Run each task with standard tools alone, with
+   index queries enabled, and with a context map as well. Measure
+   verified outcomes separately from search effort, token use, and elapsed
+   time. The
+   [agent studies and proposed experiment](../REFERENCE.md) explain
+   how to isolate the contribution of each tool.

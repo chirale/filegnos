@@ -1,69 +1,115 @@
-# Filegnos: prototipo di indice semantico locale
+# Filegnos user guide
 
-Filegnos conserva un inventario del filesystem in SQLite, lo classifica con evidenze esplicite e lo rende consultabile dal terminale e tramite Unix domain socket. È un progetto autonomo, nato da un prototipo sperimentato in SMoA. SMoA e depkiller sono possibili client futuri, non dipendenze del programma.
+Filegnos gives people and local tools a shared inventory of a directory tree.
+A code assistant can use it to pick a source file to read. A model manager
+can look up the blob named in a manifest. A developer can check whether two
+large paths refer to the same file. Each client can query the saved evidence
+without repeating the original scan.
 
-Il prototipo usa Python 3.11+ e la libreria standard. Non richiede una UI web, servizi cloud o modelli. La [ricerca e valutazione](research.md) spiega le alternative e assegna **912/999 al progetto rifinito**, non alle prestazioni o alla maturità di questa prima implementazione.
+The index is experimental. It runs locally on Python 3.11 or later using the
+standard library. It requires no model, cloud account, or running server for
+command-line use.
 
-## Provarlo dal checkout
+- [Build an inventory](#build-an-inventory) and [refresh it](#refresh-the-inventory)
+- [Interpret classifications](#whats-in-the-index) and [analysis states](#enrichment-and-retries)
+- [Find project code](#source-code-and-projects) and [build a context map](#context-maps)
+- [Trace model files](#model-files-and-runtimes) and [measure disk usage](#disk-usage)
+- [Connect a client](#local-api) and [interpret benchmark results](#historical-benchmark)
 
-Eseguire i comandi dalla radice del checkout Filegnos. Il database predefinito è `.filegnos/index.sqlite`; la directory di stato `.filegnos` viene esclusa dalla scansione.
+## Build an inventory
 
-Negli esempi, `python` indica un interprete Python 3.11+ funzionante. Usare `python3`, il launcher Python oppure il percorso del proprio interprete se il sistema lo richiede. Non serve un checkout di SMoA o depkiller.
+Run these examples from the root of a Filegnos checkout. Substitute `python3`
+for `python` if necessary. Start with a directory you can inspect as an
+ordinary user. Hidden directories and installed dependencies are in scope.
+Filegnos does not apply `.gitignore` rules.
 
-```powershell
+```sh
 python -m filegnos scan . --enrich 0
 python -m filegnos status
 python -m filegnos tree .
 python -m filegnos enrich --limit 100
-python -m filegnos browse .
+python -m filegnos inspect ./filegnos/core.py
 ```
 
-Il primo comando acquisisce soltanto metadati: `content_reads` è zero. `enrich` elabora al massimo 100 file in attesa, con un budget predefinito di 262.144 byte per file. Senza `--enrich 0`, `scan` esegue automaticamente fino a 100 approfondimenti dopo il commit dell'inventario.
+The first command records names, metadata, and classifications based on
+those observations. It reports `content_reads: 0` for the scan. `status`
+lists the registered roots and any gaps in coverage. `tree` lists the
+immediate children of a directory.
 
-Per indicizzare una seconda radice esistente, per esempio un checkout separato di depkiller:
+**Enrichment** is a separate step. It reads selected file contents, such as a
+Python module or a model header, and saves the results. The default limit is
+262,144 bytes per file. A plain `scan .` commits the inventory and then
+processes up to 100 pending files across the database. Those files may
+belong to other roots.
 
-```powershell
-python -m filegnos scan ../depkiller --enrich 100
+### Choose a database and scan roots
+
+By default, Filegnos uses `.filegnos/index.sqlite` relative to the current
+working directory. It skips that state directory when scanning. Changing
+directories can select a different database. Put the global `--db` option
+before the subcommand to use an explicit path.
+
+```sh
+python -m filegnos --db .filegnos/trial.sqlite scan .
+python -m filegnos --db .filegnos/trial.sqlite status
+```
+
+A root must be a real directory. Filegnos rejects a symlink or reparse point
+as the root. One database can contain several disjoint roots. If `projects`
+is already indexed, query `projects/app` through that root. Registering
+overlapping roots in the same database fails.
+
+To add a second project, replace `../other-project` with an existing sibling
+directory containing a `pyproject.toml` file.
+
+```sh
+python -m filegnos scan ../other-project
 python -m filegnos find --category repository
-python -m filegnos inspect ../depkiller/pyproject.toml
-python -m filegnos relations ../depkiller/pyproject.toml
+python -m filegnos inspect ../other-project/pyproject.toml
+python -m filegnos relations ../other-project/pyproject.toml
 ```
 
-Sono ammesse più radici disgiunte. Le radici sovrapposte vengono rifiutate: dopo aver indicizzato `C:/progetti`, non aggiungere separatamente `C:/progetti/app` allo stesso database. Una radice deve essere una directory reale, non un symlink o un reparse point.
+Keep the database and its SQLite sidecar files in a private local directory.
+The index can retain filenames, symbols, and other metadata after access
+to the original files changes. Directory listing permissions and file read
+permissions are separate. A visible path may still fail enrichment.
 
-`--db` è un'opzione globale e precede il sottocomando:
+## Refresh the inventory
 
-```powershell
-python -m filegnos --db .filegnos/esperimento.sqlite scan ../depkiller
-python -m filegnos --db .filegnos/esperimento.sqlite status
-```
+A **checkpoint** is the saved state of the inventory. Queries can read it
+after a restart without reopening the indexed files. A scan commits changes
+in one transaction. Other connections can read the previous checkpoint
+until the transaction commits. The initial inventory becomes available at
+commit. Files on disk can still change while Filegnos walks the tree.
 
-## Checkpoint e aggiornamenti
-
-Le query leggono il checkpoint senza riaprire i file indicizzati. Anche dopo aver riavviato il programma, `tree`, `find`, `inspect` e l'API possono rispondere dal database. Non osservano automaticamente le modifiche esterne.
-
-Per riconciliare una radice:
-
-```powershell
+```sh
 python -m filegnos scan . --enrich 100
-```
-
-La scansione portabile **enumera di nuovo i metadati di tutta la radice**, quindi resta O(N) rispetto alle entry visitate. Il fingerprint comprende dimensione, date di modifica/cambiamento, identità disponibile, modalità e numero di link. Se non cambia, l'analisi semantica già presente viene conservata. Con coda esaurita e file invariati, il secondo giro non rilegge contenuti per l'approfondimento; se esistono ancora file `pending`, può continuare a elaborarli.
-
-Quando il chiamante conosce i percorsi modificati, può restringere la riconciliazione:
-
-```powershell
-python -m filegnos scan . --changed ./filegnos/core.py --enrich 25
 python -m filegnos scan . --changed ./filegnos/core.py --changed ./docs/guide.md --enrich 25
 ```
 
-Serve prima una scansione non mirata che registri la radice. I percorsi di `--changed` sono relativi alla directory corrente del terminale, non all'argomento `root`. Viene riconciliato ricorsivamente il genitore del percorso, o il più vicino antenato sopravvissuto: questo rileva anche cancellazioni e variazioni dei marcatori di progetto. Una modifica direttamente sotto la radice può dunque comportare una visita dell'intera radice. Gli aggregati delle directory della radice vengono ricalcolati anche in modalità mirata.
+- **Full scan.** Filegnos revisits metadata throughout the root. It compares
+  file size, modification and change timestamps, device, inode, mode, and
+  link count. Matching fingerprints allow it to reuse earlier analysis.
+  A change to the extractor version invalidates derived results. Pending
+  files can still trigger reads even if no files changed.
+- **Targeted refresh.** After the first full scan, repeat `--changed` for
+  paths you know have changed. Relative paths start at the working directory.
+  Filegnos revisits each parent subtree to detect deletions and changes to
+  project markers. It can start higher if it needs an existing indexed
+  ancestor. A change at the top level can trigger a walk of the entire root.
+  Directory totals are recomputed across the root in either mode.
 
-La lista fornita dal chiamante non prova che tutti i cambiamenti siano stati osservati. `complete` descrive la copertura della riconciliazione registrata, non certifica che il disco sia immutato dopo quella data. Un refresh mirato aggiorna le lacune dei rami visitati e conserva quelle degli altri rami. Non c'è ancora un listener del journal che produca automaticamente questa lista.
+Check `roots[].complete`, `errors`, and `scanned_ns` in `status`. When a
+directory cannot be enumerated, Filegnos retains earlier records below it
+and records a gap. A targeted refresh retains known gaps outside the
+subtrees it visits. Even when `complete` is true, the disk may have
+changed since the scan, or a caller may have omitted a changed path.
 
-Le scritture di una scansione sono transazionali: i lettori vedono il checkpoint committato. Il primo inventario diventa visibile al commit, non viene pubblicato directory per directory durante il bootstrap. Gli errori di accesso vengono registrati e i sottoalberi già presenti ma non leggibili vengono conservati; non sono trattati come cancellazioni. Interrompere il processo prima del commit conserva il precedente checkpoint.
+Each scan advances the root's `generation`. Enrichment can change records
+within that generation. For a consistent multipage export, query a database
+with scans and enrichment paused.
 
-### Esclusioni persistenti
+### Save exclusions
 
 ```sh
 python -m filegnos scan . --exclude ./build --exclude ./dist --enrich 0
@@ -71,289 +117,380 @@ python -m filegnos scan . --changed ./filegnos/core.py
 python -m filegnos scan . --clear-exclusions
 ```
 
-`--exclude PATH` esclude un percorso preciso sotto la radice e tutti i suoi
-discendenti. I percorsi relativi partono dalla directory corrente. Su Linux
-`--exclude-mount-type proc --exclude-mount-type sysfs` esclude i mount dei
-tipi indicati secondo `/proc/self/mountinfo`. Gli altri filesystem restano
-inclusi, anche con device diverso. Il comando rifiuta l'esclusione della radice.
+`--exclude PATH` omits the named path and its descendants. Use paths below
+the root, relative to the working directory or absolute. On Linux,
+`--exclude-mount-type proc --exclude-mount-type sysfs` skips mounts of those
+types using `/proc/self/mountinfo`. Filegnos rejects exclusions that would
+remove the root. Other mounted filesystems remain in scope.
 
-Ogni opzione ripetibile sostituisce la propria lista. Le liste omesse restano
-nel checkpoint della radice e valgono anche per `--changed` e `serve --watch`.
-`--clear-exclusions` azzera entrambe prima di applicare nuove opzioni. Se una
-regola o l'insieme dei mount esclusi cambia, il refresh diventa completo.
-`status` e `usage` riportano le esclusioni, che delimitano la popolazione
-osservata e non generano errori di copertura.
+Each repeatable option replaces its own list. Omitted lists carry over to
+later scans, including `--changed` and `serve --watch`. `--clear-exclusions`
+resets both lists before applying any new options. A change to the rules or
+the matching mounts triggers a full scan. `status` and `usage` show the saved
+exclusions. Deliberately excluded paths do not count as coverage gaps.
 
-## Che cosa contiene l'indice
+## What's in the index?
 
 ```mermaid
 flowchart LR
-    FS[Filesystem] --> S[Scandir e metadati]
-    S --> DB[(SQLite WAL)]
-    DB --> Q[Coda pending]
-    Q --> E[Estrattori con budget]
+    FS[Filesystem] --> S[Metadata scan]
+    S --> DB[(SQLite)]
+    DB --> Q[Pending files]
+    Q --> E[Content analysis with a byte limit]
     E --> DB
-    DB --> CLI[CLI e navigatore terminale]
-    DB --> IPC[API AF_UNIX]
-    IPC -. integrazione futura .-> C[SMoA e depkiller]
+    DB --> CLI[CLI and terminal browser]
+    DB --> IPC[Local socket API]
+    IPC --> C[Local clients]
 ```
 
-Ogni nodo conserva percorso, parent, tipo filesystem, dimensioni, date e identità disponibile. La classificazione veloce è in `quick`; i risultati dell'approfondimento sono in `details`, con `extractor_version` e `observed_ns`. `category`, `format`, `confidence` ed `evidence` espongono la classificazione effettiva. Consultare anche `quick.evidence` per gli indizi iniziali: gli estrattori possono sostituire le evidenze del livello successivo.
+Each path has a record with its parent, filesystem type, sizes, timestamps,
+and available file identifiers. The initial classification is in `quick`.
+Enrichment adds `details`, including `extractor_version` and `observed_ns`.
+The top-level `category`, `format`, `evidence`, and `confidence` reflect the
+current classification. Compare `quick.evidence` with `evidence` to see which
+observations changed the result. Confidence scores express the strength
+assigned to a rule. They are uncalibrated.
 
-`confidence` esprime la forza attribuita alla regola, non una probabilità misurata. Una dimensione elevata non genera da sola un'etichetta di modello. `mime_hint` proviene dalla corrispondenza del nome/estensione della libreria standard, mentre i riconoscimenti binari implementati leggono intestazioni specifiche; non è un'integrazione completa con libmagic o Shared MIME-info.
+| Object | Evidence Filegnos uses | Limit |
+| --- | --- | --- |
+| Git working tree | A child named `.git`, including a file | The marker does not validate the checkout or identify every bare repository. |
+| Project | `pyproject.toml`, `package.json`, `Cargo.toml`, `go.mod`, or `pom.xml` | Only selected manifests yield dependency records. |
+| Source file | A recognized filename extension | Only Python has symbol extraction. |
+| Executable or runtime | Mode bits, names, extensions, shebangs, and selected ELF, PE, and Mach-O signatures | Nothing is launched to check whether it works. |
+| Model file | Filename, store layout, or a supported header | Size alone never establishes the file type. |
+| Documents, media, and archives | Extensions and standard-library MIME hints | Filegnos does not index their full text or unpack their contents. |
 
-| Oggetto | Rilevamento attuale | Limite |
-|---|---|---|
-| Repository | Presenza di un figlio chiamato `.git`, anche file | È un indizio strutturale; repository bare non riconosciuti automaticamente |
-| Progetto | Marcatori come `pyproject.toml`, `package.json`, `Cargo.toml`, `go.mod`, `pom.xml` | Il marcatore non prova la validità del progetto |
-| Sorgente | Estensioni di diversi linguaggi | Estrazione di simboli soltanto per Python |
-| Programma/runtime | Bit eseguibile su POSIX, estensioni, intestazioni ELF/PE/Mach-O, shebang e nomi noti | Nessuna esecuzione o verifica della compatibilità del runtime |
-| Modello candidato | Estensioni GGUF, safetensors, ONNX, PT/PTH, checkpoint | Non confermato dalla sola estensione o dimensione |
-| GGUF | Intestazione v2/v3 e metadati selezionati entro budget | Nessuna lettura dei tensori o verifica completa del modello |
-| Safetensors | Header JSON e descrittori entro budget | Un contenitore di tensori non prova che sia un LLM o un modello MLX |
-| Configurazione modello | Campi selezionati di `config.json` | Un'eventuale dichiarazione MLX resta una dichiarazione, non compatibilità verificata |
-| Dipendenze | `pyproject.toml` e gruppi di dipendenze in `package.json` | Nessuna risoluzione di lockfile, transitive o uso effettivo |
-| Documenti/media/archivi | Estensioni e suggerimento MIME | Nessuna estrazione universale del contenuto |
+### Enrichment and retries
 
-`inspect` aggiunge il repository antenato più vicino, se presente nel checkpoint. È contesto: un'immagine dentro un repository conserva la sua classificazione di immagine. Per il codice, le relazioni persistite sono `imports` per gli import Python e `declares_dependency` per i manifest supportati. I target come `python:json` o `pypi:requests` sono riferimenti nominali: non vengono risolti automaticamente al file o alla distribuzione installata.
+Use `semantic_status` to decide whether a record can answer your question.
 
-L'AST Python estrae nomi, tipo e numero di riga di classi/funzioni, oltre agli import. Non costruisce ancora firme complete, grafo delle chiamate, ranking a grafo del contesto o equivalenza semantica. Il numero di simboli/relazioni è limitato e l'eventuale troncamento è riportato nei metadati.
+| State | What happened | What to do |
+| --- | --- | --- |
+| `pending` | Analysis is queued. | Run `enrich` or let the server process a batch. |
+| `ready` | Applicable checks finished or the entry needs no content read. | Inspect the evidence. A generic file may have had only its first few bytes checked. |
+| `skipped` | A policy or parser limit stopped analysis. | Check the reason before increasing the budget. |
+| `error` | A read or parser failed. | Check the recorded error and fix the input or permissions. |
 
-### Sorgenti e dipendenze
+If a file changes or disappears before an extractor can verify it, the batch
+counts it as `stale` and leaves it pending. Refresh the affected path before
+trying again.
 
 ```sh
-python -m filegnos find --language python --repository . --no-venv --no-dependency --no-cache --summary
-python -m filegnos find --manifest ./pyproject.toml --dependency --limit 10
-```
-
-Il linguaggio deriva dall'estensione del sorgente e rimane indipendente
-dalla categoria effettiva. Ogni nome ha il proprio contesto, anche quando
-due nomi puntano allo stesso inode. `--repository` seleziona la radice Git
-più vicina, `--manifest` il file manifest di progetto più vicino. A parità
-di directory prevale il primo percorso in ordine lessicografico.
-I filtri booleani hanno anche la forma negativa `--no-…` e sono indipendenti.
-
-- `--venv` riconosce `pyvenv.cfg`, `.venv`, `venv`, `.virtualenv` e `.virtualenvs`.
-- `--dependency` riconosce `node_modules`, `site-packages`, `dist-packages` e `vendor`.
-- `--cache` riconosce directory di cache come `.cache`, `__pycache__` e `.pytest_cache`.
-
-`--summary` affianca alla pagina `nodes` il conteggio di tutti i percorsi
-filtrati. In `summary.ast`, `parsed` su `eligible` dà la copertura AST Python.
-I conteggi di simboli e import riguardano solo gli AST salvati. `truncated`
-conta gli AST con risultati limitati. I filtri consultano il checkpoint
-senza escludere file dall'inventario.
-
-### Depositi e formati IA
-
-Su un indice esistente, ripetere `scan` per ricostruire gli alias
-Safetensors e `enrich` per analizzare i nuovi candidati. Anche un refresh
-mirato del collegamento intermedio aggiorna le relazioni della radice.
-La sola correzione degli alias riutilizza le analisi già valide.
-
-Un symlink `.safetensors` può indicare un file regolare senza estensione
-attraverso una catena di massimo 40 symlink. Ogni passaggio deve essere
-indicizzato nella stessa radice. Filegnos scarta cicli, percorsi esclusi,
-destinazioni mancanti e percorsi che attraversano directory collegate.
-Controlla la catena prima e dopo la lettura e apre soltanto il file
-regolare finale. Il riconoscimento del formato richiede un header valido.
-
-Per un manifest Ollama in `STORE/manifests/REGISTRO/NAMESPACE/MODELLO/TAG`,
-`relations` espone il digest dichiarato, il ruolo del livello e il file
-regolare corrispondente in `STORE/blobs`, se indicizzato. `status.ollama`
-conta separatamente riferimenti, riferimenti irrisolti e byte dei blob
-unici. Il controllo riguarda il formato del digest. Il contenuto non viene
-riletto per calcolarne l'hash.
-
-`inspect` e `find` mostrano `engine_context` quando nome, posizione o manifest
-collegano eseguibili, installazioni, librerie, livelli o pesi candidati.
-Le librerie conservano la propria categoria. La compatibilità a runtime
-rimane `unknown`. I metadati GGUF separano ruolo, stato del parser e
-indizi di download interrotto. Con un budget insufficiente rimangono
-disponibili le evidenze già lette. Un header completo può appartenere
-a un vocabolario senza tensori o a un download ancora parziale.
-
-I candidati ONNX segnalano la presenza in `test` o `tests`. Per i `.pth`
-in `site-packages` o `dist-packages` il controllo del testo arriva a 8 KiB
-entro il budget per file. Le firme ZIP o pickle sono solo indizi di
-checkpoint. Nessun contenuto viene deserializzato con pickle o eseguito.
-
-## Stati e approfondimento progressivo
-
-| Stato | Significato | Evoluzione |
-|---|---|---|
-| `pending` | File nuovo o con fingerprint modificato; analisi da svolgere | `enrich` prova a elaborarlo |
-| `ready` | Elaborazione completata per gli estrattori disponibili, oppure oggetto non regolare che non richiede contenuti | Una modifica dei metadati rimette un file in coda |
-| `skipped` | Lettura esclusa dalla policy o dal budget | Il motivo è nelle evidenze; `--retry` rimette in coda |
-| `error` | Lettura o parsing fallito | La classe dell'errore è nelle evidenze; `--retry` rimette in coda |
-
-Un `ready` non significa «compreso completamente»: un file di tipo sconosciuto può essere stato soltanto controllato nei primi byte. Se il file cambia tra scansione e approfondimento, viene contato come `stale` nel risultato dell'operazione e lasciato in attesa; eseguire una nuova scansione per acquisire i metadati correnti.
-
-La coda privilegia i file promossi esplicitamente, poi i percorsi nei depositi di manifest, i riferimenti Ollama e gli alias Safetensors, i candidati modello o motore, i blob e `config.json`. Seguono i file da 64 MiB in su e gli altri file. A parità di priorità prevale il più recente fra accesso, creazione disponibile e modifica. La dimensione influisce solo sull'ordine di analisi.
-
-```powershell
 python -m filegnos enrich --limit 25 --max-bytes 524288
 python -m filegnos status
-```
-
-I file `skipped`/`error` invariati non vengono riprovati a ogni giro. Dopo aver corretto la causa o aumentato il budget, usare:
-
-```powershell
 python -m filegnos enrich --retry --limit 25 --max-bytes 1048576
 ```
 
-`--retry` rimette in coda tutti i file saltati/falliti del database, poi rispetta il limite del lotto; non riapre un file che rimane escluso dalla policy e non riprocessa automaticamente tutti i `ready`. Dopo una modifica esterna eseguire prima `scan`.
+`--retry` requeues **all** skipped and failed files in the database, then
+applies the batch limit. It does not override the sensitive-path policy or
+reprocess every `ready` record. `--max-bytes` accepts 64 to 1,048,576 bytes
+**per file**. Python source and supported manifests must fit in full.
+Header parsers may retain partial results.
 
-Il budget è per file, non per l'intero lotto; l'intervallo ammesso da `enrich` è 64–1.048.576 byte. I parser di sorgenti e manifest richiedono che il file completo rientri nel budget; i formati di pesi leggono header e metadati. I nomi sensibili riconosciuti, fra cui `.env`, chiavi private e percorsi `.ssh`, `.aws`, `.gnupg`, vengono inventariati ma non letti dagli estrattori. Il filtro dei nomi non è un riconoscitore universale di segreti. Il database conserva nomi, simboli e metadati selezionati, non i corpi integrali dei sorgenti.
+The queue favors files promoted in the browser, then manifest paths, blobs
+referenced by Ollama manifests, and Safetensors alias targets. Candidates
+for models and engines, other blob paths, and `config.json` also get priority.
+Files at least 64 MiB come before other remaining files. Recency breaks ties
+using the latest available access, creation, or modification time.
 
-I symlink e reparse point sono censiti senza seguire i target. L'apertura controlla identità e metadati prima e dopo la lettura; queste verifiche non costituiscono un sandbox contro filesystem ostili o parser sottoposti a input avversari. Nessun programma, modulo indicizzato o modello viene eseguito.
+**Sensitive paths.** Extractors skip recognized names such as `.env` and
+`.pem` files and paths under `.ssh`, `.aws`, or `.gnupg`. Their names can still
+appear in the inventory. Name checks cannot detect every secret. Exclude
+private directories explicitly. The scanner records symlinks and reparse
+points without descending through them. Identity checks around reads limit
+some races, but Filegnos provides no sandbox for hostile filesystems.
 
-## Dimensioni e terminale
+## Source code and projects
 
-`usage`, `tree` e `browse` accettano la stessa opzione `--metric`.
-La popolazione comprende i soli file regolari del sottoalbero richiesto.
-Le directory raggruppano i discendenti, i symlink hanno peso zero.
-
-| Metrica | Misura |
-| --- | --- |
-| `logical-paths` (predefinita) | Lunghezza logica di ogni nome, come `tree_size` e `status.apparent_bytes` |
-| `logical-unique` | Lunghezza una volta per device e inode, come `status.unique_file_bytes` |
-| `allocated-unique` | `st_blocks × 512` una volta per device e inode, come `status.unique_allocated_bytes` |
-
-`usage` esporta JSON completo. I totali per categoria e per ramo sommano
-ciascuno a `total_bytes` per una directory. `--limit` e `--offset` suddividono
-solo i dettagli dei rami, dei nomi alternativi e delle lacune. `truncated`
-segnala dettagli omessi. L'attribuzione nelle viste uniche precede il
-raggruppamento. Prevalgono modelli e motori, poi manifest e sorgenti,
-altre categorie specifiche e infine file generici. A parità prevale il
-percorso lessicograficamente minore. L'attribuzione riparte da capo quando
-si entra in un ramo. `aliases` elenca i nomi alternativi e il nome scelto.
-`shared_bytes` conta una volta gli inode con nomi in più rami immediati.
-Il dato di ciascun ramo include la propria partecipazione e non va sommato.
-
-Le identità ignote si contano per percorso. I blocchi mancanti restano
-fuori dal subtotale allocato. Se due nomi riportano misure diverse dopo un
-refresh mirato, prevale il massimo salvato. Controllare `unknown_identities`,
-`unavailable_blocks`, `inconsistent_identities` e `measurement_complete`.
-La copertura della scansione è distinta. `coverage_complete` e `gaps` segnalano
-le lacune anche quando esistono ancora dati precedenti. Il terminale mostra
-«inaccessibile» per le directory illeggibili. Reflink, compressione e
-snapshot impediscono di dedurre lo spazio recuperabile da questi totali.
+Suppose a package appears under both `src` and `.venv/lib/.../site-packages`.
+Find the checkout's Python files first. Search installed dependencies
+separately if the behavior might come from an imported package.
 
 ```sh
-python -m filegnos usage . --metric allocated-unique
-python -m filegnos tree . --metric logical-unique
-python -m filegnos browse . --metric allocated-unique
-```
-
-```powershell
-python -m filegnos tree . --limit 30 --offset 0
-python -m filegnos find gguf --limit 20
-python -m filegnos find --category model_candidate
+python -m filegnos find --language python --repository . --no-venv --no-dependency --no-cache --summary --limit 5
+python -m filegnos find --manifest ./pyproject.toml --dependency --limit 10
 python -m filegnos inspect ./filegnos/core.py
 python -m filegnos relations ./filegnos/core.py
-python -m filegnos map . --max-bytes 8192
-python -m filegnos browse .
 ```
 
-Il navigatore è una prima interfaccia a righe, portabile, non ancora un'applicazione curses a schermo intero. Mostra 30 elementi per pagina, ordinati per dimensione: numero per entrare/ispezionare, `u` per risalire, `n`/`p` per pagina, `i` per dettagli della directory, `s` per stato, `e` per promuovere il sottoalbero corrente ed elaborare 25 file in attesa, `q` per uscire. Il lotto può proseguire su altri file della coda se quelli del sottoalbero sono esauriti. Non elimina file. La ricerca è disponibile con `find`; il navigatore non offre ancora ricerca interattiva.
+The optional search string matches a substring of the stored **path**.
+A query for `core.py` can locate a filename. To find a definition, inspect
+the saved symbols or search the source itself. `find` sorts matches by
+descending `tree_size`, then path.
 
-## API locale
+- `--language` uses the extension-based source classification, independent of
+  later analysis. `--repository` and `--manifest` match the nearest indexed
+  Git root and project manifest, respectively. If a directory has several
+  recognized manifests, the lexicographically first path wins.
+- `--venv` looks for `pyvenv.cfg` or environment directory names such as
+  `.venv`, `venv`, `.virtualenv`, and `.virtualenvs`. `--dependency` recognizes
+  `node_modules`, `site-packages`, `dist-packages`, and `vendor`. `--cache`
+  recognizes names such as `.cache`, `__pycache__`, and `.pytest_cache`.
+- Omit a filter to allow either value. Use its `--no-` form to exclude
+  matches. These filters operate independently on **each path**, even when
+  two paths share an inode. Filtering leaves the inventory intact.
 
-Avviare il server in un terminale e interrogarlo da un altro:
+`--summary` adds counts for all matches before pagination. Compare
+`summary.ast.parsed` with `summary.ast.eligible` for Python abstract syntax
+tree (AST) coverage. `summary.ast.truncated` counts parsed files whose
+extracted results hit a limit. Symbol and relation counts describe only
+the saved parses.
 
-```powershell
-python -m filegnos serve --socket .filegnos/run/index.sock --datagram
+For `.py` and `.pyi` files, `details.symbols` includes names, kinds, and line
+numbers for classes and functions. `imports` records module names such as
+`python:json`. `declares_dependency` records packages from `pyproject.toml`
+and `package.json`. A declaration and an import are separate observations.
+Neither establishes which installed file a program will load or whether
+a dependency is safe to remove.
+
+## Context maps
+
+A map helps a client choose what to read next. For example, suppose an
+agent needs to explain why two hard links appear in separate branches
+but only one branch gets credit for their bytes. Start in the package
+directory. Then inspect the disk accounting module.
+
+```sh
+python -m filegnos map ./filegnos --max-bytes 8192 --limit 100
+python -m filegnos find usage.py --language python --repository . --limit 5
+python -m filegnos inspect ./filegnos/usage.py
 ```
 
-```powershell
-python -m filegnos request --socket .filegnos/run/index.sock '{"jsonrpc":"2.0","id":1,"method":"status"}'
-python -m filegnos request --socket .filegnos/run/index.sock '{"jsonrpc":"2.0","id":2,"method":"search","params":{"category":"repository","limit":20}}'
+1. Check `coverage_complete` and `truncated` in the map. The former describes
+   scan coverage for the owning root. The latter indicates that the map
+   omitted nodes. A complete scan can still yield a truncated map.
+2. Locate `usage.py` in the map or search for the filename. Map paths are
+   relative to the requested directory. In this example, pass
+   `./filegnos/usage.py` to `inspect` from the repository root.
+3. Check `semantic_status` and `details.metadata.parser`. If Python analysis
+   succeeded, use the line numbers for `_owner` and `aggregate` in
+   `details.symbols` to read the relevant source. The symbol list shows
+   where to look. The implementation explains the tie-breaking rule.
+
+For example, the following two entries come from `details.symbols` for
+[`usage.py`](../filegnos/usage.py) at revision `3066e0c`. Line numbers can
+change after an edit. Refresh the index before relying on them.
+
+```json
+[
+  {"name": "_owner", "kind": "function", "line": 30},
+  {"name": "aggregate", "kind": "function", "line": 48}
+]
 ```
 
-Il server stampa le capacità effettive all'avvio. Il trasporto principale è `AF_UNIX/SOCK_STREAM`; `--datagram` tenta anche `SOCK_DGRAM` a `SOCKET.dgram`. Se non disponibile, lo stream rimane attivo e `datagram_error` ne spiega il motivo. Su Windows è presente un adattatore Winsock per le build Python che non espongono `socket.AF_UNIX`; resta necessario il supporto del sistema operativo. Non presumere supporto DGRAM su Windows. Usare percorsi socket brevi per rispettare i limiti del sistema operativo.
+**Why narrow the map?** In the
+[first Linux field test](linux-storage-and-ai.md), a map of `/` with a
+1,000-node limit contained 868 projects and 132 repositories. No regular
+files fit in that selection. Narrowing the directory can be more useful
+than increasing the byte limit. For totals across the indexed subtree, use `usage`.
 
-Il protocollo è un sottoinsieme documentato di JSON-RPC 2.0, versione applicativa `api_version: 1`:
+### Limits and missing results
 
-- Una richiesta JSON UTF-8 per connessione stream, terminata da newline; una risposta terminata da newline, poi chiusura. Una richiesta per datagramma, con indirizzo client associato per ricevere la risposta.
-- `params` deve essere un oggetto con parametri nominati. Batch e parametri posizionali non sono supportati. `id` accetta stringa, intero o null; includerlo per ricevere risposta. Le notifiche senza `id` non ricevono risposta.
-- Massimo 65.536 byte per frame, limite applicato anche alla risposta. Se la risposta è troppo grande arriva errore `-32001`: ridurre il limite o restringere la query. Per `get`, che non è paginato, un record troppo grande resta un limite del prototipo.
-- Query paginate con `limit` e `offset`; usare `limit` fra 1 e 200 per l'API. Il limite CLI/core è 1–1.000. L'ordine delle pagine può cambiare se viene committata una nuova scansione fra richieste: non esiste ancora un cursore vincolato a una generazione.
+- `map` considers repositories and projects first, followed by manifests,
+  models and model or engine candidates, source files, then other entries.
+  Within a group it sorts by descending apparent size and then path.
+  It does not rank files by relevance to a question.
+- `--limit` controls candidate count, from 1 to 1,000 in the CLI.
+  `--max-bytes` limits compact JSON on standard output, including the header
+  and without a trailing newline. The CLI accepts 512 to 1,048,576 bytes.
+  A header that cannot fit causes an error. A node that cannot fit is
+  omitted, and later, smaller nodes may still fit.
+- Each node includes at most eight symbols and eight relationships.
+  `details_truncated` marks omitted details at this stage. Use `inspect`
+  or the API's `get` to see the stored record. Even that record can have
+  `details.metadata.truncated` set by the extractor.
+- The API's `context` method accepts up to 60,000 bytes for the result.
+  The client may need additional calls or direct file reads. The
+  [agent evaluation plan](../REFERENCE.md#how-to-test-filegnos) measures
+  those costs separately from the index's own query time.
 
-| Metodo | Parametri | Risultato |
-|---|---|---|
-| `capabilities` | Nessuno | Versione, trasporti realmente attivi, limiti e metodi |
-| `status` | Nessuno | Radici, generazioni, copertura, errori, conteggi e coda |
-| `get` | `path` | Nodo, dettagli e contesto repository; null se assente |
-| `children` | `path`, `metric`, `limit`, `offset` | Figli ordinati per la misura scelta |
-| `usage` | `path`, `metric`, `limit`, `offset` | Totali, categorie e dettagli paginati |
-| `search` | `query`, `category`, filtri di contesto, `summary`, `limit`, `offset` | Ricerca e riepilogo AST facoltativo |
-| `relations` | `path`, `limit`, `offset` | Relazioni originate dal file |
-| `context` | `path`, `max_bytes`, `limit` | Mappa compatta con evidenze, simboli e import nominali |
+## Model files and runtimes
 
-Gli endpoint sono di sola lettura rispetto alle operazioni richieste dai client. Il processo server, per impostazione predefinita, completa però fino a 10 file `pending` circa ogni secondo. È lavoro seriale nel ciclo del server: un lotto di parsing può ritardare le query. Impostare `--enrich-batch 0` per disabilitarlo. Senza opzioni aggiuntive, il server non rileva modifiche esterne; usare `scan` separatamente sullo stesso database oppure abilitare la scansione periodica:
+An extension can suggest a model format. A model store may instead use
+digest-based filenames with no extension. To trace a model in an Ollama
+store, index a directory containing **both** `manifests` and `blobs`.
+Replace the example paths with your store and a tag that exists there.
 
-```powershell
-python -m filegnos serve --watch . --watch ../depkiller --interval 30 --datagram
+```sh
+python -m filegnos scan /path/to/models --enrich 100
+python -m filegnos status
+python -m filegnos find --category model_candidate --limit 10
+python -m filegnos find --category model --limit 10
+python -m filegnos relations /path/to/models/manifests/registry.ollama.ai/library/example/latest
 ```
 
-`--watch` è ripetibile e applica una scansione completa iniziale prima di aprire il socket, poi una riconciliazione O(N) a intervalli. `--interval` è espresso in secondi, minimo 1 e predefinito 30; l'intervallo riparte al termine del giro. **Le query si fermano durante ciascuna scansione** in questo prototipo. Questo è polling portabile, non un watcher nativo o un journal; i contenuti invariati continuano a essere riutilizzati.
+Search and status cover the database. If the manifest is still pending,
+run `enrich` before interpreting an empty relationship list. For an
+`ollama_blob` relationship, `target` is the declared digest and
+`evidence.role` identifies the layer. The `file` field contains the matching
+indexed regular file in the same root, or `null`. A missing match can reflect
+an exclusion, an incomplete scan, an outdated checkpoint, or an absent blob.
+Filegnos validates the digest syntax and looks up the expected path.
+It does not hash the blob to verify its contents.
 
-Su POSIX il socket richiede una directory privata dell'utente con modalità `0700`; su Windows l'accesso dipende dalle ACL della directory. Un endpoint esistente non viene cancellato automaticamente: scegliere un altro percorso oppure verificare manualmente che quello vecchio sia davvero inutilizzato. `Ctrl+C` chiude il server. Non esiste un listener TCP.
+`status.ollama` reports references, unresolved references, unique blobs, and
+their logical bytes. In the [second Linux run](linux-storage-and-ai-follow-up.md#second-run),
+40 references matched 34 distinct blobs. Counting references as files would
+have overstated the number of blobs.
 
-## Implementato e sviluppi successivi
+| Evidence | How to interpret it |
+| --- | --- |
+| GGUF | The parser checks v2/v3 headers and selected metadata. Check the tensor count, parser status, and download markers separately. A vocabulary can have zero tensors. |
+| Safetensors | The parser checks the JSON header and tensor descriptors. Header checks alone cannot establish that the weights are usable or compatible with MLX. |
+| `config.json` | Selected fields describe the declared configuration. A runtime still needs to check compatibility. |
+| ONNX | The candidate record can flag a path under `test` or `tests`. An extension alone cannot identify the intended use. |
+| `.pth` under `site-packages` or `dist-packages` | A text check reads up to 8 KiB within the file budget. ZIP or pickle signatures are hints only. Filegnos never unpickles the data. |
+| `engine_context` | Names, locations, and manifests can connect a candidate engine to libraries, installations, and weights. Libraries retain their category. Runtime compatibility remains `unknown`. |
 
-| Area | Implementato | Sviluppo successivo |
-|---|---|---|
-| Inventario | `scandir`, metadati, SQLite WAL, generazioni e più radici disgiunte | Backend nativi e pubblicazione progressiva del bootstrap |
-| Incrementalità | Riuso semantico dei file invariati; aggiornamento mirato esplicito; polling opzionale | MFT/USN su NTFS; FSEvents su macOS; inotify/fanotify dove appropriati; recupero overflow/cursori |
-| Classificazione | Regole, header limitati, contesto repository, candidati modello/runtime | Database MIME completo e adattatori specializzati |
-| Codice | AST Python, import nominali, dipendenze dichiarate Python/npm e mappa entro budget | Risoluzione dei riferimenti, estrattori multilingua, ranking a grafo |
-| Query | Indici SQLite su parent/categoria/stato; ricerca sottostringa | Indici di ricerca dedicati e profiling su milioni di entry |
-| API | Stream, datagrammi opzionali, capability detection, limiti | Concorrenza, cursori stabili per generazione, notifiche controllate |
-| Terminale | Navigazione a righe, pagine e dettagli | TUI a schermo intero con ricerca, filtri e aggiornamenti live |
-| Integrazione | Package e protocollo utilizzabili separatamente | Adattatori SMoA/depkiller; nessun collegamento automatico attuale |
+A `.safetensors` symlink can point to an extensionless regular file through
+up to 40 symlinks. Each hop must be indexed in the same root. Cycles, missing
+targets, excluded paths, and paths through linked directories cannot supply
+this hint. Filegnos checks the chain before and after reading the final
+regular file. The alias selects a parser. The parser still has to recognize
+the header.
 
-Il backend attuale visita anche le directory nascoste e gli ambienti di dipendenze; non implementa ancora `.gitignore` o una modalità «un solo filesystem». Scegliere radici deliberate. Anche `search` usa per ora una ricerca di sottostringa in SQLite, non un indice full-text/trigrammi: latenza su grandi cataloghi ancora da misurare.
+After an upgrade, rescan each root to rebuild alias information, then run
+`enrich` for pending candidates. A targeted refresh of an intermediate
+link also updates alias relationships in that root.
 
-Un primo adattatore SMoA dovrebbe chiedere candidati modello/runtime, riportare evidenze e freschezza, poi lasciare a SMoA verifica PATH, compatibilità e configurazione. Un adattatore depkiller dovrebbe chiedere radici progetto e file cambiati, mantenendo in depkiller l'analisi dell'uso delle dipendenze. Entrambi devono distinguere `pending`, lacune di copertura e assenza; nessuno deve trattare il checkpoint come prova di presenza corrente senza riconciliazione.
+## Disk usage
 
-I benchmark vanno riportati con dataset, hardware e stato della cache. Il piano nella [ricerca](research.md#prove-necessarie-prima-di-chiamarlo-iperveloce) separa costo del bootstrap, riapertura, aggiornamento mirato e analisi dei contenuti. Il prototipo non promette ancora prestazioni equivalenti a Everything né soli delta su ogni filesystem.
+Use `tree` for one level, `browse` for interactive navigation, and `usage`
+for a JSON report. All three commands count regular files under the requested
+path. Directories group their descendants, and symlinks contribute zero bytes.
 
-## Mappa compatta per agenti
+```sh
+python -m filegnos tree . --metric logical-unique --limit 30 --offset 0
+python -m filegnos usage . --metric allocated-unique --limit 10
+python -m filegnos browse . --metric logical-paths
+```
 
-`map PATH --max-bytes 8192 --limit 100` produce un oggetto JSON completo entro il budget, senza newline finale. Include generazione, copertura, indicatore di troncamento e al massimo otto simboli/import per file; le relazioni restano nominali, non un call graph risolto. La selezione privilegia repository, manifest, modelli e sorgenti, poi la dimensione. Non implementa ancora il ranking a grafo di Aider. Le query non leggono i contenuti originali. Il [riferimento API](api.md) documenta anche il metodo `context`, con budget massimo di 60.000 byte sul socket.
+| Metric | What it counts | Corresponding database-wide field in `status` |
+| --- | --- | --- |
+| `logical-paths` (default) | Apparent file size once per path, as in `tree_size` | `apparent_bytes` |
+| `logical-unique` | Apparent size once per known device and inode pair | `unique_file_bytes` |
+| `allocated-unique` | Allocated bytes (`st_blocks × 512`) once per known pair, where available | `unique_allocated_bytes` |
 
-## Misure storiche e verifica del prototipo
+For example, a 64 MiB sparse file with two hard links and 4 KiB of reported
+allocation contributes 128 MiB, 64 MiB, and 4 KiB respectively, if both
+names are in scope. Compression, shared extents, and snapshots can all
+affect the space a deletion would actually free.
 
-Misura del prototipo precedente all’estrazione nel repository autonomo, eseguita il 26 dicembre 2026: Windows 11 build 26300, CPython 3.14.11, AMD64, 12 CPU logiche. Fixture con 10.000 piccoli sorgenti Python e 101 directory, appena creata: cache del sistema calda, nessun confronto a freddo o con concorrenti. È una singola esecuzione nel contesto di lavoro, non un benchmark indipendente dell'hardware. I dati completi sono in [benchmark.json](benchmark.json).
+### Read a usage report
 
-| Operazione | Tempo misurato | Lavoro osservato |
-|---|---:|---|
-| Prima scansione dei metadati | 3,628 s | 10.101 nodi, zero letture di contenuto |
-| Primo approfondimento completo | 24,652 s | 10.000 file, 507.780 byte letti |
-| Riconciliazione completa senza cambiamenti | 3,791 s | Nuova enumerazione O(N) dei metadati |
-| Approfondimento dopo riconciliazione invariata | 0,091 ms | Zero file e zero byte riletti |
-| Refresh mirato di dieci file in dieci directory | 384,4 ms + 36,1 ms | Enumerate 1.000 entry; rianalizzati solo 10 file, 510 byte |
-| Query figli, 30 elementi | p50 0,949 ms; p95 1,563 ms | 100 campioni sul checkpoint |
-| Riapertura database e prima query | 7,494 ms | Nessuna scansione del disco |
+Check two independent flags before interpreting `total_bytes`.
 
-Il database finale occupava 23.126.016 byte. Il primo approfondimento è ancora costoso: il profiling ha mostrato prevalenza dei controlli dei metadati e delle aperture. Quattro worker, con al massimo 32 lavori in volo e un solo writer SQLite, riducono la latenza senza eliminare i controlli dell'estrattore. Il server attende comunque la fine del lotto prima di servire altre query. Queste misure convalidano soprattutto il riuso e la consultazione; **non dimostrano ancora un indicizzatore universale iperveloce**.
+- **`coverage_complete`** indicates whether scan errors affect the requested
+  path or its descendants. Check `gaps` for details. Retained records can
+  contribute bytes even when Filegnos could not revisit a directory.
+- **`measurement_complete`** indicates whether the selected metric has the
+  data it needs. Each unknown identity counts separately by path. Missing
+  block counts contribute nothing to the allocated subtotal. If two paths
+  disagree about one inode after a targeted refresh, unique totals use
+  the largest recorded value for each measurement. Check
+  `unknown_identities`, `unavailable_blocks`, and `inconsistent_identities`.
 
-Riproduzione:
+In the unique views, Filegnos assigns a file to one name before grouping.
+Model and engine candidates and recognized models take precedence, followed
+by manifests and source, then other specific categories, then generic files.
+The lexicographically first path breaks ties. The `aliases` list records
+the other paths and their selected owner. Entering a subdirectory changes the
+scope, so the owner can change.
 
-```powershell
+For a directory, the full branch totals and the category totals each add up
+to `total_bytes`. `--limit` and `--offset` page the branches, aliases, and
+coverage gaps independently. `truncated` signals omitted details.
+`shared_bytes` counts files with names in multiple immediate branches once
+at the parent. Each participating branch also reports the bytes it shares. Do not add those
+branch-level shared counts together.
+
+### Navigate the terminal browser
+
+`browse` lists up to 30 entries per page in descending order of the selected
+metric. Enter a number to open a directory or inspect an entry. Use `u` to
+go up, `n` and `p` to change pages, `i` for directory details, `s` for status,
+and `q` to quit. Press `e` to prioritize the current subtree and process up to
+25 pending files. The batch can continue elsewhere if that subtree runs out
+of work. Use `find` for searches.
+
+The terminal labels `inaccessibile` and `parziale` indicate an inaccessible
+path and partial coverage, respectively. A question mark can indicate that block
+counts are unavailable. Use the JSON report for the exact flags.
+
+## Local API
+
+Start a server for the indexed checkout. In a second terminal in the same
+directory, run the `request` commands.
+
+```sh
+python -m filegnos serve --datagram
+```
+
+```sh
+python -m filegnos request '{"jsonrpc":"2.0","id":1,"method":"status"}'
+python -m filegnos request '{"jsonrpc":"2.0","id":2,"method":"search","params":{"category":"repository","limit":5}}'
+```
+
+The server prints its capabilities at startup. The primary transport is a
+Unix domain stream socket. `--datagram` also attempts to enable datagrams.
+The default socket is `.filegnos/run/index.sock`. Use the same `--socket PATH`
+on both commands to override it. The socket path is independent of `--db`.
+Clients can query every root in the selected database. Use separate databases
+and sockets for different access scopes.
+
+Clients can only read the index. The server itself processes up to ten
+pending files per batch by default. Use `--enrich-batch 0` to disable
+enrichment. To detect external changes, run `scan` on the same database or
+restart the server with polling enabled.
+
+```sh
+python -m filegnos serve --watch . --interval 30
+```
+
+Repeat `--watch` for additional roots. The server scans watched roots before
+opening the socket. Scans and enrichment batches delay other requests.
+Polling revisits metadata and reuses valid analysis. The interval starts
+after a pass finishes and defaults to 30 seconds, with a minimum of one
+second. Stop the server with Ctrl+C.
+
+The [API reference](api.md#methods) lists methods, parameters, socket
+permissions, Windows support, frame limits, and error handling. For example,
+if a response exceeds the 65,536-byte frame limit, try a smaller page.
+A single oversized `get` record cannot be paginated.
+
+## Historical benchmark
+
+The [saved benchmark](benchmark.json) predates the standalone repository.
+It covers one run on Windows 11 build 26300, CPython 3.14.11, AMD64, and
+12 logical CPUs. The fixture contained 10,000 small Python files in 101
+directories. File creation warmed the OS cache. The test included no
+cold-cache run or comparison with other tools.
+
+| Operation | Elapsed time | Work observed |
+| --- | ---: | --- |
+| Initial metadata scan | 3.628 s | 10,101 nodes, zero file content reads |
+| Initial enrichment | 24.652 s | 10,000 files, 507,780 bytes read |
+| Full scan with no changes | 3.791 s | 10,100 directory entries enumerated again |
+| Enrichment after that scan | 0.091 ms | Zero files processed, zero bytes read |
+| Targeted scan and enrichment | 384.4 ms + 36.1 ms | 1,000 entries enumerated, 10 files reanalyzed, 510 bytes read |
+| List up to 30 children | 0.949 ms median, 1.563 ms p95 | 100 queries |
+| Reopen the database and list children | 7.494 ms | No filesystem scan |
+
+The database file measured 23,126,016 bytes. The unchanged scan illustrates
+where reuse matters. Filegnos still walked the tree, but the subsequent
+enrichment pass had no work left. These timings do not measure an agent's
+accuracy, total token use, or time to complete a task.
+
+To run the same fixture size on your checkout, keep the output separate
+from the historical data.
+
+```sh
 python -B tools/benchmark_filegnos.py --files 10000 --output .filegnos/benchmark.json
 python -B -m unittest discover -p 'test_filegnos*.py'
 ```
 
-La fixture viene creata sotto `.filegnos/bench` e rimossa al termine. Lo script fallisce invece di pubblicare tempi validi se l'approfondimento iniziale non completa, se il giro invariato rilegge contenuti o se il delta non corrisponde ai file modificati.
-
-Verifica storica precedente all’estrazione: **63 test del prototipo, 59 superati e 4 esclusi per piattaforma/privilegi**. Ripetere il comando sopra per verificare il checkout e l’ambiente correnti. Sono state provate connessioni AF_UNIX stream reali su Windows, anche contro l'indice SQLite; hard link reali, rollback, errori di accesso, rinomine, aggiornamenti della stessa dimensione, budget e invalidazione della versione dell'estrattore. I quattro esclusi riguardano due creazioni symlink non consentite, DGRAM assente su Windows e permessi POSIX; reparse e no-follow sono coperti anche con simulazioni. Nel sandbox i test socket possono essere esclusi per bind Winsock negato: per validare il trasporto occorre eseguirli in un ambiente che consenta socket locali.
-
-Per riprendere lo sviluppo nel repository autonomo consultare [HANDOFF.md](HANDOFF.md). Le misure conservate in `benchmark.json` non sono state rigenerate dalla sola rinomina.
-
-La [verifica multipiattaforma](validation.md) descrive la matrice CI e il comando
-`python -B tools/check_filegnos.py --require-platform-capabilities`, che genera un
-report JSON e fallisce se una capacità richiesta viene saltata o non è coperta.
-Include nuove prove con permessi reali e modifiche del filesystem durante
-l'analisi. I risultati storici sopra restano distinti dalle nuove esecuzioni.
+The script creates a temporary fixture under `.filegnos/bench` and removes
+it afterward. It checks initial completion, reuse after an unchanged scan,
+and reanalysis of the changed files. For more detail, see the
+[evaluation plan](research.md#evaluation-plan), [platform checks](validation.md),
+and [development guide](HANDOFF.md).

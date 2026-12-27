@@ -1,88 +1,117 @@
 # Filegnos
 
-Persistent semantic filesystem index with incremental analysis, terminal navigation, and a local Unix socket API.
+Filegnos builds a local, reusable index of files, projects, and model stores.
+Query it from a terminal or let a local tool or AI agent ask for a small map
+of a directory before deciding which files to open.
 
-Filegnos saves a filesystem inventory in SQLite, adds bounded evidence about file formats, projects and source code, and reuses that work across runs. It is an independent prototype: SMoA and depkiller are potential clients, not runtime dependencies.
+**Python 3.11+ · Standard library at runtime · SQLite · Works offline**
 
-**Python 3.11+ · standard-library-only runtime · local and offline**
+## Why Filegnos exists
 
-## Quick start
+A developer looking for the right Python file may find both the checkout and
+an installed copy under `site-packages`. A model manager may need to trace a
+manifest to a blob with no file extension. A disk usage tool has to decide
+whether two paths to the same file should count twice.
 
-From this checkout, use a working Python 3.11+ interpreter (`python3` on some systems):
+Each tool could walk the same directories and reconstruct those relationships
+on every run. Filegnos saves the observations, records the evidence behind
+each classification, and reuses the analysis when file metadata matches.
+You can ask which project a path belongs to, which files need more analysis,
+and which parts of the directory tree the scan could not read.
+
+In one [Linux inventory](docs/linux-storage-and-ai.md), 150,930 of 492,964
+source paths passed through `site-packages`. On the same machine, counting
+each hard link separately added 13.29 GiB to the logical total.
+A code search needs the context of each path.
+A disk usage report may need to count the underlying file only once.
+
+## Try it in this checkout
+
+From the repository root, run these commands with Python 3.11 or later.
+Use `python3` if that is the interpreter name on your system.
 
 ```sh
 python -m filegnos scan .
-python -m filegnos browse .
-python -m filegnos map . --max-bytes 8192
-```
-
-Replace `.` with the directory you want to inspect. The default state directory is `.filegnos/` in your current working directory. It is excluded from its own inventory. `scan` records metadata, then enriches up to 100 pending files; use `--enrich 0` for metadata only.
-
-An optional installation provides the `filegnos` command:
-
-```sh
-python -m pip install .
-filegnos --help
-```
-
-The runtime has no third-party dependencies. Installing from source uses the build dependencies declared in `pyproject.toml`.
-
-## Saved inventory and progressive analysis
-
-```sh
-python -m filegnos status
-python -m filegnos usage . --metric allocated-unique
-python -m filegnos tree . --metric logical-unique
-python -m filegnos enrich --limit 100
-python -m filegnos find --category model_candidate
-python -m filegnos find --language python --no-venv --no-dependency --no-cache --summary
+python -m filegnos find --language python --repository . --no-venv --no-dependency --no-cache --summary --limit 5
+python -m filegnos map ./filegnos --max-bytes 8192
 python -m filegnos inspect ./filegnos/core.py
-python -m filegnos relations ./filegnos/core.py
-python -m filegnos scan . --changed ./filegnos/core.py
 ```
 
-The portable backend enumerates metadata on each full reconciliation. It reuses semantic results for unchanged files; explicit `--changed` paths narrow the refresh to their parent subtrees. Native MFT/USN, FSEvents and Linux event backends are not implemented yet.
+1. `scan` saves metadata, then analyzes up to 100 pending files across the
+   database. Use `--enrich 0` for metadata only.
+2. `find` returns up to five matching paths in this Git checkout.
+   `summary.ast` shows how many matching Python files have been parsed
+   across **all** results. If work is pending, run `python -m filegnos enrich`.
+3. `map` returns compact JSON with paths, classifications, and any available
+   symbols and relationships. `truncated` tells you whether nodes were omitted.
+4. `inspect` shows the saved record for one path. For a Python file, check
+   `details.symbols` for definitions and line numbers. Open the source to
+   verify the implementation.
 
-`usage`, `tree` and `browse` share three regular-file metrics. The default `logical-paths` counts every name. `logical-unique` and `allocated-unique` count each known device/inode once in the requested subtree. Check coverage and missing block counts before interpreting the totals. A scan remembers repeated `--exclude PATH` and Linux `--exclude-mount-type TYPE` options for later refreshes. Use `--clear-exclusions` to reset them.
+The default database is `.filegnos/index.sqlite` under the current working
+directory. Run subsequent commands there or pass `--db PATH` before the
+subcommand to select the same database. Keep it private. The index contains
+paths, symbols, and selected metadata.
 
-After upgrading an existing index, rescan each root to record Safetensors link hints. The extractor upgrade requeues file analysis. `relations` on an Ollama manifest shows declared digests, layer roles and matching indexed blobs. `find --summary` includes Python AST coverage across all matching paths.
+To install the `filegnos` command, run `python -m pip install .`. The build
+uses [setuptools](pyproject.toml). Running from a checkout requires no install.
 
-Classifications retain evidence and confidence. Repository membership does not turn every file into source code; file size does not establish model identity; safetensors does not imply MLX compatibility. Extractors inspect Python AST, selected manifests, model metadata and bounded binary headers without executing indexed code or loading tensors.
+## Choose a query
 
-## Local API
+| Question | Command |
+| --- | --- |
+| What did the last scan cover? | `python -m filegnos status` |
+| Which modules does this file import? | `python -m filegnos relations ./filegnos/core.py` |
+| Where are the largest branches, counting hard links once? | `python -m filegnos tree . --metric logical-unique` |
+| How many allocated bytes did the filesystem report? | `python -m filegnos usage . --metric allocated-unique` |
+| Which paths have evidence of a recognized model format? | `python -m filegnos find --category model` |
+| How do I navigate the saved directory tree? | `python -m filegnos browse .` |
+
+Queries read the saved inventory. After editing `filegnos/core.py`, run
+`python -m filegnos scan . --changed ./filegnos/core.py` to refresh its
+parent subtree. Run a full `scan .` when you do not know what changed.
+A full scan still visits the directory tree. It can reuse previous content
+analysis for unchanged files.
+
+## Use Filegnos from a local client
+
+Start the server with `python -m filegnos serve`. In a second terminal in
+the same directory, request a map of the package.
 
 ```sh
-python -m filegnos serve --socket .filegnos/run/index.sock --datagram
+python -m filegnos request '{"jsonrpc":"2.0","id":1,"method":"context","params":{"path":"./filegnos","max_bytes":8192}}'
 ```
 
-In another terminal:
+The [local API](docs/api.md) supports read-only requests over a Unix domain
+socket. The server can process pending files and poll directories with
+`--watch`. These operations can delay requests.
 
-```sh
-python -m filegnos request --socket .filegnos/run/index.sock '{"jsonrpc":"2.0","id":1,"method":"status"}'
-```
+For an agent, the map is a starting point. Its byte limit applies to one
+JSON result. It cannot predict how many tokens a task will take. The
+[guide](docs/guide.md#context-maps) shows how to follow a map back to source.
+The [research review](REFERENCE.md) describes how to test whether that helps
+an agent finish a task.
 
-The read-only API uses a documented JSON-RPC subset over `AF_UNIX/SOCK_STREAM`. Datagram support is optional and reported at runtime. Windows stream support includes a Winsock adapter for Python builds without `socket.AF_UNIX`. There is no HTTP or TCP listener.
+## Scope and limitations
 
-The server can enrich pending files and optionally poll roots with `--watch PATH`. Scans and enrichment batches delay other queries in this prototype. The terminal browser uses numbered, paginated navigation rather than a full-screen TUI.
+- `find` matches path substrings and filters. Filegnos extracts Python symbols
+  and import names but does not resolve calls across files.
+- Extractors inspect selected headers and manifests without running indexed
+  programs or loading model weights. A recognized container may be incomplete
+  or incompatible with a particular runtime.
+- Check scan coverage and measurement completeness before using disk totals.
+  Shared storage can make the space freed by deletion hard to predict.
 
-## Documentation and development
+## Documentation
 
-- [Guide and measured benchmark](docs/guide.md) — usage, behavior and limitations (Italian).
-- [Local API v1](docs/api.md) — framing, methods, bounds and platform behavior (Italian).
-- [Design research](docs/research.md) — existing tools, architecture and proposed native backends (Italian).
-- [Development handoff](docs/HANDOFF.md) — current structure, verification and next priorities.
-- [Historical benchmark data](docs/benchmark.json) — one warm-cache run on 10,000 files, not a cross-platform performance guarantee.
-
-```sh
-python -B -m unittest discover -p 'test_filegnos*.py'
-python -B tools/check_filegnos.py --require-platform-capabilities
-python -B tools/benchmark_filegnos.py --files 10000 --output .filegnos/benchmark.json
-```
-
-The [CI workflow](.github/workflows/tests.yml) runs Python 3.11 and 3.14 on Linux, macOS and Windows. It saves a test/capability report and a 100-file benchmark smoke report for each job. See [platform validation](docs/validation.md) for required capabilities and how to interpret skips; a configured job is not evidence that it has passed.
-
-Some tests require platform-specific socket or link capabilities and skip when unavailable. `check_filegnos.py` writes `.filegnos/test-report.json`; its strict option fails when required capabilities are skipped or untested. The project is experimental: coverage and freshness are explicit checkpoint properties, and the index is not a live proof of the current filesystem state.
+- [User guide](docs/guide.md) covers scanning, analysis, queries, and the [historical benchmark](docs/guide.md#historical-benchmark).
+- [API reference](docs/api.md) describes methods, limits, and error handling.
+- [Linux field report](docs/linux-storage-and-ai.md) and [follow-up measurements](docs/linux-storage-and-ai-follow-up.md) document how the tools behaved on one system.
+- [Design notes](docs/research.md) and [open work](TODO.md) explain implementation choices and remaining questions.
+- [Development guide](docs/HANDOFF.md) and [platform validation](docs/validation.md) cover the code, test suite, and CI.
 
 ## License
 
-[Apache License 2.0](LICENSE). The prototype originated in SMoA; its original MIT notice is retained in [licenses/MIT-SMOA.txt](licenses/MIT-SMOA.txt). See [NOTICE](NOTICE) for attribution.
+Filegnos is distributed under the [Apache License 2.0](LICENSE).
+See [NOTICE](NOTICE) and the [original MIT notice](licenses/MIT-SMOA.txt)
+for attribution.

@@ -1,4 +1,4 @@
-include LICENSE NOTICE README.md
+include LICENSE NOTICE README.md REFERENCE.md TODO.md
 recursive-include licenses *.txt
 recursive-include docs *.md *.json
 include test_filegnos_*.py
