@@ -1,5 +1,6 @@
 """Checkpoint and filesystem correctness tests using an isolated local tree."""
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -53,6 +54,23 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(reopened.get(source)["details"], before)
             self.assertEqual(reopened.status()["roots"][0]["generation"], 2)
 
+    def test_reopening_an_existing_index_can_read_during_a_write(self):
+        source = self.write("app.py")
+        self.index.scan(self.root)
+
+        def reopen():
+            with Index(self.index.path) as reader:
+                return reader.get(source)
+
+        with ThreadPoolExecutor(1) as pool:
+            self.index.db.execute("BEGIN IMMEDIATE")
+            try:
+                self.index.db.execute("DELETE FROM nodes WHERE path=?", (canonical(source),))
+                saved = pool.submit(reopen).result(timeout=5)
+                self.assertEqual(saved["path"], canonical(source))
+            finally:
+                self.index.db.rollback()
+
     def test_same_size_edit_detected_without_parent_timestamp_change(self):
         source = self.write("nested/module.py", "import os\n")
         self.index.scan(self.root)
@@ -93,6 +111,53 @@ class CoreTests(unittest.TestCase):
         self.assertIsNotNone(self.index.get(self.root / "elsewhere" / "retained.txt"))
         expected = renamed.stat().st_size + (self.root / "elsewhere" / "retained.txt").stat().st_size
         self.assertEqual(self.index.get(self.root)["tree_size"], expected)
+
+    def test_targeted_totals_update_shared_ancestors_but_not_siblings(self):
+        left = self.write("project/a/one.txt", "a")
+        right = self.write("project/b/two.txt", "bb")
+        self.write("other/keep.txt", "ccc")
+        self.index.scan(self.root)
+        db = self.index.db
+        db.executescript("""
+            CREATE TEMP TABLE touched(path TEXT);
+            CREATE TEMP TRIGGER record_totals AFTER UPDATE OF tree_size ON nodes
+            WHEN NEW.kind='directory' BEGIN
+                INSERT INTO touched VALUES(NEW.path);
+            END;
+        """)
+        left.write_bytes(b"longer")
+        right.unlink()
+        self.index.scan(self.root, paths=[left, right, left])
+        touched = [row[0] for row in db.execute("SELECT path FROM touched")]
+        self.assertEqual(set(touched), {canonical(p) for p in
+                         (left.parent, right.parent, left.parent.parent, self.root)})
+        self.assertEqual(touched.count(canonical(self.root)), 1)
+        self.assertEqual(self.index.get(self.root)["tree_size"], 9)
+        self.assertEqual(self.index.get(left.parent.parent)["tree_size"], 6)
+        self.assertEqual(self.index.get(right.parent)["tree_size"], 0)
+
+    def test_targeted_type_changes_match_full_reconciliation(self):
+        leaf = self.write("view/branch/sub/file.txt", "old")
+        branch = leaf.parent.parent
+        self.write("outside/retained", "keep")
+        self.index.scan(self.root)
+        leaf.unlink()
+        leaf.parent.rmdir()
+        branch.rmdir()
+        branch.write_bytes(b"new")
+        result = self.index.scan(branch.parent)
+        self.assertEqual(result["deleted"], 2)
+        self.assertEqual(self.index.get(self.root)["tree_size"], 7)
+        branch.unlink()
+        branch.mkdir()
+        self.write("view/branch/new.txt", "replacement")
+        result = self.index.scan(self.root, paths=[branch])
+        self.assertEqual(result["deleted"], 0)
+        def sizes():
+            return dict(self.index.db.execute("SELECT path,tree_size FROM nodes"))
+        targeted = sizes()
+        self.index.scan(self.root)
+        self.assertEqual(targeted, sizes())
 
     def test_targeted_deleted_directory_reconciles_surviving_parent(self):
         file = self.write("removed/child.py", "import os\n")
@@ -225,10 +290,44 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(result["stale"], 1)
         self.assertEqual(result["processed"], 0)
         self.assertEqual(result["bytes_read"], 0)
-        self.assertEqual(self.index.get(source)["semantic_status"], "pending")
+        self.assertEqual(self.index.get(source)["semantic_status"], "stale")
         self.assertEqual(self.index.relations(source), [])
-        self.index.scan(self.root)
+        self.index.scan(self.root, paths=[source])
         self.assertIsNone(self.index.get(source))
+
+    def test_stale_priority_does_not_starve_later_batches(self):
+        gone = self.write("old/a.py", "import json")
+        valid = self.write("other/b.py", "import os")
+        self.index.scan(self.root)
+        self.index.prioritize(gone)
+        gone.unlink()
+        self.assertEqual(self.index.enrich(limit=1)["stale"], 1)
+        with Index(self.index.path) as reopened:
+            self.assertEqual(reopened.status()["semantic"]["stale"], 1)
+            self.assertEqual(reopened.search(summary=True)["summary"]["ast"]["stale"], 1)
+            self.assertEqual(reopened.enrich(limit=1, retry=True)["ready"], 1)
+            self.assertEqual(reopened.get(valid)["semantic_status"], "ready")
+            reopened.scan(self.root, paths=[valid])
+            self.assertEqual(reopened.get(gone)["semantic_status"], "stale")
+            self.assertEqual(reopened.enrich(limit=1)["stale"], 0)
+            reopened.scan(self.root, paths=[gone])
+            self.assertIsNone(reopened.get(gone))
+
+    def test_stale_requeued_only_after_successful_observation(self):
+        source = self.write("src/a.py", "import json")
+        self.index.scan(self.root)
+        source.write_text("import pathlib")
+        self.assertEqual(self.index.enrich()["stale"], 1)
+        with patch("os.scandir", side_effect=PermissionError("unreadable")):
+            self.index.scan(self.root, paths=[source])
+        self.assertEqual(self.index.get(source)["semantic_status"], "stale")
+        self.index.scan(self.root, paths=[source])
+        self.assertEqual(self.index.get(source)["semantic_status"], "pending")
+        with patch.object(self.index, "_extract", return_value=(None, 0)):
+            self.assertEqual(self.index.enrich()["stale"], 1)
+        self.index.scan(self.root, paths=[source])  # Same fingerprint on recovery.
+        self.assertEqual(self.index.enrich()["ready"], 1)
+        self.assertEqual(self.index.relations(source)[0]["target"], "python:pathlib")
 
     def test_targeted_scan_does_not_clear_an_unresolved_coverage_gap(self):
         self.write("private/retained.py", "import json\n")
@@ -383,6 +482,20 @@ class CoreTests(unittest.TestCase):
             self.assertIsNone(local.get(self.root / ".filegnos"))
             self.assertEqual(local.status()["apparent_bytes"], 4)
 
+    def test_state_directory_exclusion_keeps_regular_files_with_the_same_name(self):
+        regular = self.write("project/.filegnos", "keep")
+        self.write("other/.filegnos/hidden", "private")
+        self.index.scan(self.root)
+        self.assertEqual(self.index.get(self.root)["tree_size"], 4)
+        regular.write_bytes(b"updated")
+        self.index.scan(self.root, paths=[regular])
+        self.assertEqual(self.index.get(regular)["size"], 7)
+        regular.unlink()
+        regular.mkdir()
+        self.index.scan(self.root, paths=[regular])
+        self.assertIsNone(self.index.get(regular))
+        self.assertEqual(self.index.get(self.root)["tree_size"], 0)
+
     def test_unsafe_changed_paths_rejected_and_checkpoint_untouched(self):
         self.write("okay.py", "import json\n")
         self.index.scan(self.root)
@@ -398,13 +511,91 @@ class CoreTests(unittest.TestCase):
             self.index.scan(self.root, paths=[source])
         self.assertEqual(self.index.status()["roots"], [])
 
-    def test_overlapping_roots_rejected(self):
-        self.write("nested/okay.py", "import json\n")
+    def test_nested_root_is_a_view_and_preserves_sibling_coverage(self):
+        source = self.write("nested/okay.py", "import json\n")
+        sibling = self.write("other/sibling.txt")
+        excluded = self.write("private/ignored.py")
+        original = os.scandir
+
+        def guarded(path):
+            if canonical(path) == canonical(sibling.parent):
+                raise PermissionError("test")
+            return original(path)
+
+        with patch("os.scandir", side_effect=guarded):
+            self.index.scan(self.root, exclude=[excluded.parent])
+        source.write_text("import pathlib")
+        result = self.index.scan(source.parent)
+        self.assertEqual(result["view"], canonical(source.parent))
+        self.assertEqual(result["root"], canonical(self.root))
+        self.assertEqual(result["directories"], 1)
+        self.assertFalse(self.index.status()["roots"][0]["complete"])
+        self.assertIsNone(self.index.get(sibling))
+        self.assertEqual(self.index.get(source)["size"], source.stat().st_size)
+        self.assertEqual(self.index.usage(self.root)["total_bytes"], source.stat().st_size)
+        self.assertEqual(len(self.index.status()["roots"]), 1)
+        self.assertEqual(self.index.get(source.parent)["parent"], canonical(self.root))
+        self.assertEqual(self.index.scan(source.parent, paths=[source])["directories"], 1)
+        with self.assertRaises(ValueError):
+            self.index.scan(excluded.parent)
+        with self.assertRaises(ValueError):
+            self.index.scan(source.parent, paths=[sibling])
+        with self.assertRaises(ValueError):
+            self.index.scan(source.parent, exclude=[])
+        self.assertIsNone(self.index.get(excluded))
+
+    def test_larger_root_adopts_checkpoints_without_losing_evidence_or_exclusions(self):
+        first = self.write("a/deep/one.py", "import json\n")
+        second = self.write("b/two.py", "import sys\n")
+        hidden = self.write("a/deep/private/no.py")
+        self.index.scan(first.parent, exclude=[hidden.parent])
+        self.index.scan(first.parent)
+        self.index.scan(second.parent)
+        self.index.enrich()
+        before = self.index.get(first)["details"]
+        result = self.index.scan(self.root)
+        self.assertEqual(result["generation"], 3)
+        self.assertEqual(self.index.enrich()["processed"], 0)
+        self.assertEqual(self.index.get(first)["details"], before)
+        self.assertEqual(self.index.relations(first)[0]["target"], "python:json")
+        self.assertIsNone(self.index.get(hidden))
+        self.assertEqual([r["path"] for r in self.index.status()["roots"]], [canonical(self.root)])
+        self.assertEqual(self.index.usage(self.root)["file_paths"], 2)
+        self.assertEqual(self.index.get(self.root)["tree_size"], first.stat().st_size + second.stat().st_size)
+        self.assertEqual(self.index.get(first.parent)["parent"], canonical(first.parent.parent))
+        self.assertEqual(self.index.get(second)["root"], canonical(self.root))
+        self.assertEqual(self.index.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_adopted_root_replaced_by_a_file_loses_its_descendants(self):
+        source = self.write("project/src/module.py", "import sys")
+        project = source.parent.parent
+        self.index.scan(project)
+        self.index.enrich()
+        self.assertTrue(self.index.relations(source))
+        project.rename(self.home / "moved")
+        project.write_bytes(b"x")
+
+        result = self.index.scan(self.root)
+        self.assertEqual(result["deleted"], 2)
+        self.assertEqual(self.index.get(project)["kind"], "file")
+        self.assertIsNone(self.index.get(source))
+        self.assertEqual(self.index.relations(source), [])
+        self.assertEqual(self.index.status()["apparent_bytes"], 1)
+        self.assertEqual(self.index.get(self.root)["tree_size"], 1)
+
+    def test_unreachable_child_rolls_back_adoption_and_missing_child_is_removed(self):
+        child = self.write("a/deep/one.py")
+        self.index.scan(child.parent)
+        before = self.index.status()
+        with patch("os.scandir", side_effect=PermissionError("test")):
+            with self.assertRaises(PermissionError):
+                self.index.scan(self.root)
+        self.assertEqual(self.index.status(), before)
+        child.unlink()
+        child.parent.rmdir()
         self.index.scan(self.root)
-        with self.assertRaises(ValueError):
-            self.index.scan(self.root / "nested")
-        with self.assertRaises(ValueError):
-            self.index.scan(self.home)
+        self.assertIsNone(self.index.get(child))
+        self.assertEqual(self.index.status()["nodes"], 2)
 
     def test_index_does_not_read_file_contents_until_enrichment(self):
         self.write("script.py", "raise RuntimeError('not executed')\n")
@@ -496,6 +687,17 @@ class CoreTests(unittest.TestCase):
             same = self.index.context(source, max_bytes=exact)
         self.assertEqual(same, full)
         self.assertEqual(len(self.compact_bytes(same)), exact)
+
+    def test_context_subtree_keeps_priority_order_and_tie_breaks(self):
+        self.write("app/a.py", "x")
+        self.write("app/b.py", "y")
+        self.write("app/nested/package.json", "{}")
+        self.write("app-other/package.json", "{}")
+        self.index.scan(self.root)
+        result = self.index.context(self.root / "app", limit=4)
+        self.assertEqual([n["path"] for n in result["nodes"]],
+                         ["nested", os.path.join("nested", "package.json"), "a.py", "b.py"])
+        self.assertTrue(result["truncated"])
 
     def test_context_truncates_bytes_rows_and_details_explicitly(self):
         code = "\n".join("import m%d\nclass C%d: pass" % (i, i) for i in range(12))

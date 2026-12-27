@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from . import ai, code_context, usage
 from .paths import canonical, resolve_exclusions, within
 from .semantic import MAX_PARSE_BYTES, VERSION, enrich_file, quick_classify
+from .state import prepare_database, state_directory, validate_database
 
 
 def linked(info):
@@ -28,10 +29,17 @@ def fingerprint(info):
 class Index:
     """One SQLite database, many nonoverlapping roots. Queries never read contents."""
 
-    def __init__(self, db_path):
-        self.path = canonical(db_path)
-        Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+    def __init__(self, db_path=None, *, read_only=False):
+        self.path = canonical(state_directory() / "index.sqlite" if db_path is None else db_path)
         self.lock = threading.RLock()
+        if read_only:
+            # The writer initializes/migrates the database before serving.
+            validate_database(Path(self.path))
+            uri = Path(self.path).as_uri() + "?mode=ro"
+            self.db = sqlite3.connect(uri, uri=True, isolation_level=None, check_same_thread=False)
+            self.db.row_factory = sqlite3.Row
+            return
+        prepare_database(Path(self.path))
         self.db = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
@@ -67,8 +75,10 @@ class Index:
             relation TEXT NOT NULL, target TEXT NOT NULL, evidence TEXT);
           CREATE INDEX IF NOT EXISTS edge_source ON edges(source);
           CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-          PRAGMA user_version=1;
         """)
+        # Opening an existing index for a CLI query must not wait for a writer.
+        if version == 0:
+            self.db.execute("PRAGMA user_version=1")
         # During prototype development older v1 checkpoints may lack this column.
         if "interest_ns" not in {r[1] for r in self.db.execute("PRAGMA table_info(nodes)")}:
             self.db.execute("ALTER TABLE nodes ADD COLUMN interest_ns INTEGER NOT NULL DEFAULT 0")
@@ -112,8 +122,7 @@ class Index:
 
     def _excluded(self, path):
         state = os.path.dirname(self.path)
-        return (path in {self.path, self.path + "-wal", self.path + "-shm",
-                         self.path + "-journal"}
+        return (path in {self.path, self.path + "-wal", self.path + "-shm", self.path + "-journal"}
                 or (os.path.basename(state) == ".filegnos" and within(path, state)))
 
     def _no_link_ancestors(self, path, root):
@@ -147,13 +156,14 @@ class Index:
         size = info.st_size if kind == "file" else 0
         changed = old is None or old_fp != (size, *fingerprint(info)[1:]) or old["kind"] != kind
         quick = quick_classify(path, kind, info.st_mode, size, children)
-        if old is not None and old["kind"] == "directory" and kind != "directory":
-            for child in self.db.execute("SELECT path FROM nodes WHERE parent=?", (path,)).fetchall():
-                self._remove_tree(child[0])
         if changed:
             self.db.execute("DELETE FROM edges WHERE source=?", (path,))
         details = "{}" if changed else old["details"]
         state = ("pending" if kind == "file" else "ready") if changed else old["semantic_status"]
+        # A failed identity check (including an alias change) can be transient.
+        # Only a fresh observation, not another queue pass, permits a retry.
+        if state == "stale":
+            state = "pending"
         effective = dict(quick)
         if not changed and kind == "file":
             effective.update({k: v for k, v in json.loads(details).items()
@@ -175,12 +185,57 @@ class Index:
                         + ",".join(f"{c}=excluded.{c}" for c in columns[1:]), values)
         return "added" if old is None else "changed" if changed else "unchanged"
 
-    def _totals(self, root):
-        dirs = self.db.execute("SELECT path FROM nodes WHERE root=? AND kind='directory' "
-                               "ORDER BY length(path) DESC", (root,)).fetchall()
-        for directory in dirs:
-            self.db.execute("UPDATE nodes SET tree_size=(SELECT COALESCE(SUM(tree_size),0) "
-                            "FROM nodes WHERE parent=?) WHERE path=?", (directory[0], directory[0]))
+    def _totals(self, root, visited=None):
+        if visited is None:
+            dirs = self.db.execute("SELECT path FROM nodes WHERE root=? AND kind='directory' "
+                                   "ORDER BY length(path) DESC", (root,)).fetchall()
+            paths = (row[0] for row in dirs)
+        else:
+            # Include each ancestor once, even when several starts share it.
+            paths = sorted(visited, key=len, reverse=True)
+        self.db.executemany("UPDATE nodes SET tree_size=(SELECT COALESCE(SUM(tree_size),0) "
+                            "FROM nodes WHERE parent=?) WHERE path=? AND kind='directory'",
+                            ((path, path) for path in paths))
+
+    def _scan_scope(self, path, requested, exclude, exclude_mount_types, counters):
+        """Resolve a subtree view or adopt smaller checkpoints in this transaction."""
+        roots = self.db.execute("SELECT * FROM roots").fetchall()
+        previous = next((r for r in roots if within(path, r["path"])), None)
+        if requested and previous is None:
+            raise ValueError("A full checkpoint is required before targeted refresh")
+        root = previous["path"] if previous else path
+        adopted = [r for r in roots if r["path"] != root and within(r["path"], root)]
+        if root != path:
+            if ".filegnos" in Path(path).relative_to(root).parts:
+                raise ValueError("Cannot scan an index state directory")
+            if exclude is not None or exclude_mount_types is not None:
+                raise ValueError(f"Change exclusions on the owning root: {root}")
+            counters["view"] = path
+            counters["mode"] = "targeted"
+            requested = requested or [path]
+        saved = json.loads(previous["stats"]).get("exclusions", {}) if previous else {}
+        if adopted:
+            policies = [json.loads(r["stats"]).get("exclusions", {}) for r in adopted]
+            saved = {k: sorted({p for policy in policies for p in policy.get(k, [])})
+                     for k in ("paths", "mount_types")}
+        policy = resolve_exclusions(root, saved, exclude, exclude_mount_types)
+        blocked = set(policy["paths"] + policy["mount_paths"])
+        if any(within(path, base) for base in blocked):
+            raise ValueError(f"Subtree is excluded by the owning root: {root}")
+        counters["exclusions"] = policy
+        if requested and any(policy[key] != saved.get(key, []) for key in policy):
+            # A changed mount table or policy can affect unrelated subtrees.
+            requested = None
+            counters["mode"] = "full"
+        generation = 1 + max((r["generation"] for r in adopted),
+                             default=previous["generation"] if previous else 0)
+        self.db.execute("INSERT OR IGNORE INTO roots(path) VALUES(?)", (root,))
+        for child in adopted:
+            # Keep cached evidence and links. Enumeration reattaches the old
+            # root (parent NULL) when its new parent is visited.
+            self.db.execute("UPDATE nodes SET root=? WHERE root=?", (root, child["path"]))
+            self.db.execute("DELETE FROM roots WHERE path=?", (child["path"],))
+        return root, previous, generation, requested, blocked, {r["path"] for r in adopted}
 
     def scan(self, root, paths=None, *, exclude=None, exclude_mount_types=None):
         """Atomic refresh; unreadable subtrees retain their previous records.
@@ -193,7 +248,7 @@ class Index:
         root_info = os.lstat(root)
         if linked(root_info) or not stat.S_ISDIR(root_info.st_mode):
             raise ValueError("Scan root must be a real directory, not a link/reparse point")
-        if self._excluded(root):
+        if os.path.basename(root) == ".filegnos" or self._excluded(root):
             raise ValueError("Cannot scan the index state directory")
         requested = None if paths is None else [canonical(p) for p in paths]
         if requested is not None and not requested:
@@ -203,24 +258,12 @@ class Index:
         counters = dict(added=0, changed=0, unchanged=0, deleted=0, enumerated=0,
                         directories=0, errors=[], backend="scandir", mode="targeted" if requested else "full")
         with self.lock, self.db:
-            roots = self.db.execute("SELECT * FROM roots").fetchall()
-            previous = next((r for r in roots if r["path"] == root), None)
-            if any(r["path"] != root and (within(root, r["path"]) or within(r["path"], root)) for r in roots):
-                raise ValueError("Overlapping roots are not supported; use the existing parent root")
-            if requested and previous is None:
-                raise ValueError("A full checkpoint is required before targeted refresh")
-            saved = json.loads(previous["stats"]).get("exclusions", {}) if previous else {}
-            policy = resolve_exclusions(root, saved, exclude, exclude_mount_types)
-            blocked = set(policy["paths"] + policy["mount_paths"])
-            counters["exclusions"] = policy
-            if requested and any(policy[key] != saved.get(key, []) for key in policy):
-                # A changed mount table or policy can affect unrelated subtrees.
-                requested = None
-                counters["mode"] = "full"
-            generation = previous["generation"] + 1 if previous else 1
-            previous_count = self.db.execute("SELECT COUNT(*) FROM nodes WHERE root=?", (root,)).fetchone()[0]
-            self.db.execute("INSERT OR IGNORE INTO roots(path) VALUES(?)", (root,))
+            # Serialize CLI and background writers before reading root ownership.
+            self.db.execute("BEGIN IMMEDIATE")
+            root, previous, generation, requested, blocked, adopted_paths = self._scan_scope(
+                root, requested, exclude, exclude_mount_types, counters)
             if not requested:
+                previous_count = self.db.execute("SELECT COUNT(*) FROM nodes WHERE root=?", (root,)).fetchone()[0]
                 # Even if an ancestor is now unreadable, honor explicit exclusions.
                 for path in blocked:
                     self._remove_tree(path)
@@ -228,10 +271,11 @@ class Index:
             if requested:
                 starts = []
                 for path in requested:
-                    if self._excluded(path) or any(within(path, base) for base in blocked):
+                    if (self._excluded(path) or ".filegnos" in Path(path).relative_to(root).parts[:-1]
+                            or any(within(path, base) for base in blocked)):
                         continue
                     # The parent reveals new/deleted entries and directory markers.
-                    parent = root if path == root else os.path.dirname(path)
+                    parent = path if path in (root, counters.get("view")) else os.path.dirname(path)
                     while parent != root and not os.path.isdir(parent):
                         parent = os.path.dirname(parent)
                     if not self._no_link_ancestors(parent, root):
@@ -243,10 +287,21 @@ class Index:
                     starts.append(parent)
                 starts = [p for p in sorted(set(starts), key=len)
                           if not any(p != q and within(p, q) for q in set(starts))]
+            visited = set()
+            if requested:
+                for start in starts:
+                    ancestor = start
+                    while ancestor != root:
+                        ancestor = os.path.dirname(ancestor)
+                        if ancestor in visited:
+                            break
+                        visited.add(ancestor)
             stack = starts[:]
             counted = set()
             while stack:
                 directory = stack.pop()
+                if requested:
+                    visited.add(directory)
                 try:
                     if not self._no_link_ancestors(directory, root):
                         raise OSError("Directory became a link/reparse point")
@@ -256,7 +311,7 @@ class Index:
                     with os.scandir(directory) as stream:
                         entries = list(stream)
                 except OSError as exc:
-                    if directory == root and not previous_count:
+                    if not requested and directory == root and not previous_count:
                         self._put(root, root, root_info, generation)
                         counters["added"] += 1
                     counters["errors"].append({"path": directory, "error": str(exc)})
@@ -272,14 +327,17 @@ class Index:
                     path = canonical(entry.path)
                     if path in blocked or self._excluded(path):
                         continue
-                    seen.add(path)
-                    counters["enumerated"] += 1
                     try:
                         # Windows DirEntry's cached find data omits volume/file
                         # identity and nlink; lstat is required for hard links and
                         # consistent content-cache fingerprints.
                         child_info = os.lstat(path) if os.name == "nt" else entry.stat(follow_symlinks=False)
-                        if stat.S_ISDIR(child_info.st_mode) and not linked(child_info):
+                        is_directory = stat.S_ISDIR(child_info.st_mode) and not linked(child_info)
+                        if is_directory and os.path.normcase(entry.name) == ".filegnos":
+                            continue
+                        seen.add(path)
+                        counters["enumerated"] += 1
+                        if is_directory:
                             # Insert before traversal so inaccessible directories are visible.
                             if old_children.get(path) != "directory":
                                 result = self._put(path, root, child_info, generation)
@@ -287,16 +345,33 @@ class Index:
                                 counted.add(path)
                             stack.append(path)
                         else:
+                            # A directory replaced by a file loses its descendants,
+                            # but the replacement itself is a change, not a deletion.
+                            # An adopted root has no parent in the previous checkpoint.
+                            if old_children.get(path) == "directory" or path in adopted_paths:
+                                children = self.db.execute("SELECT path FROM nodes WHERE parent=?",
+                                                           (path,)).fetchall()
+                                for child in children:
+                                    counters["deleted"] += self._remove_tree(child[0])
                             result = self._put(path, root, child_info, generation)
                             counters[result] += 1
                     except OSError as exc:
+                        seen.add(path)  # Keep the last observation if stat failed.
                         counters["errors"].append({"path": path, "error": str(exc)})
                 for missing in old_children.keys() - seen:
                     counters["deleted"] += self._remove_tree(missing)
+            for path in adopted_paths:
+                if self.db.execute("SELECT 1 FROM nodes WHERE path=? AND parent IS NULL", (path,)).fetchone():
+                    if any(within(path, err["path"]) for err in counters["errors"]):
+                        raise PermissionError(f"Cannot attach previously indexed subtree: {path}")
+                    self._remove_tree(path)  # No longer present, or explicitly excluded.
             ai.refresh_aliases(self.db, root)
-            self._totals(root)
-            final_count = self.db.execute("SELECT COUNT(*) FROM nodes WHERE root=?", (root,)).fetchone()[0]
-            counters["deleted"] = previous_count + counters["added"] - final_count
+            if requested:
+                self._totals(root, visited)
+            else:
+                self._totals(root)
+                final_count = self.db.execute("SELECT COUNT(*) FROM nodes WHERE root=?", (root,)).fetchone()[0]
+                counters["deleted"] = previous_count + counters["added"] - final_count
             counters.update(generation=generation, seconds=round(time.perf_counter() - started, 6),
                             root=root, content_reads=0)
             errors = counters["errors"]
@@ -349,6 +424,7 @@ class Index:
             raise ValueError(f"max_bytes must be between 64 and {MAX_PARSE_BYTES}")
         stats = dict(processed=0, bytes_read=0, ready=0, skipped=0, error=0, stale=0)
         with self.lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
             if retry:
                 self.db.execute("UPDATE nodes SET semantic_status='pending' "
                                 "WHERE kind='file' AND semantic_status IN ('skipped','error')")
@@ -363,6 +439,7 @@ class Index:
                 stats["bytes_read"] += bytes_read
                 if result is None:
                     stats["stale"] += 1
+                    self.db.execute("UPDATE nodes SET semantic_status='stale' WHERE path=?", (row["path"],))
                     continue
                 state = result.get("status", "ready")
                 result["extractor_version"] = VERSION
@@ -498,15 +575,17 @@ class Index:
         if type(max_bytes) is not int or not 512 <= max_bytes <= 1024 * 1024:
             raise ValueError("max_bytes must be between 512 and 1048576")
         path = canonical(path)
-        with self.lock:
+        with self._snapshot():
             node = self.db.execute("SELECT root FROM nodes WHERE path=?", (path,)).fetchone()
             if node is None:
                 raise ValueError("Path is not indexed")
             checkpoint = self.db.execute("SELECT generation,complete FROM roots WHERE path=?", (node[0],)).fetchone()
+            # Keep the selected subtree in the outer loop. Otherwise SQLite
+            # can scan the entire path index even for a single-file map.
             rows = self.db.execute("""WITH RECURSIVE selected(path) AS (
                 SELECT path FROM nodes WHERE path=? UNION ALL
                 SELECT n.path FROM nodes n JOIN selected s ON n.parent=s.path)
-                SELECT n.* FROM nodes n JOIN selected s ON n.path=s.path
+                SELECT n.* FROM selected s CROSS JOIN nodes n ON n.path=s.path
                 ORDER BY CASE category WHEN 'repository' THEN 0 WHEN 'project' THEN 0
                     WHEN 'manifest' THEN 1 WHEN 'model' THEN 2 WHEN 'model_candidate' THEN 2
                     WHEN 'inference_engine_candidate' THEN 2 WHEN 'source' THEN 3 ELSE 4 END,

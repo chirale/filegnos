@@ -77,7 +77,7 @@ class CodeContextTests(unittest.TestCase):
         self.assertEqual(result["summary"], {
             "matches": 4, "sources": 4, "ast": {
                 "eligible": 3, "parsed": 1, "truncated": 0, "symbols": 1,
-                "relations": 1, "pending": 0, "skipped": 1, "error": 1,
+                "relations": 1, "pending": 0, "stale": 0, "skipped": 1, "error": 1,
             },
         })
         beyond = self.index.search(venv=False, category="source", offset=40, summary=True)

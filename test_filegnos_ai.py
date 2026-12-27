@@ -149,6 +149,26 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.index.enrich()["processed"], 0)
         self.assertEqual(len(self.index.relations(alias)), 1)
 
+    def test_alias_refresh_waits_for_a_fresh_observation_of_a_stale_blob(self):
+        target = self.write(self.root / "blobs" / "data", self.tensor())
+        alias = self.root / "snapshots" / "weights.safetensors"
+        alias.parent.mkdir()
+        self.index.scan(self.root)
+        target.unlink()
+        self.assertEqual(self.index.enrich()["stale"], 1)
+
+        self.link(alias, target)
+        self.index.scan(self.root, paths=[alias])
+        self.assertEqual(self.index.get(target)["semantic_status"], "stale")
+        self.assert_alias(alias, None)
+        self.assertEqual(self.index.enrich(retry=True)["stale"], 0)
+
+        self.write(target, self.tensor())
+        self.index.scan(self.root, paths=[target])
+        self.assert_alias(alias, target)
+        self.assertEqual(self.index.enrich()["ready"], 1)
+        self.assertEqual(self.index.get(target)["format"], "safetensors")
+
     def test_alias_chain_resolves_only_to_final_regular_file_and_reuses_header(self):
         target = self.write(self.root / "blobs" / "1234", self.tensor())
         alias = self.root / "snapshots" / "weights.safetensors"

@@ -84,12 +84,17 @@ directory or a newly created path, and changes to exclusions can force a
 full scan. Recomputing totals and checking aliases can also involve the
 rest of the root.
 
-The database can hold several disjoint roots. Filegnos rejects overlapping
-roots. If a directory cannot be enumerated, the index retains earlier
-observations under that directory and records a coverage gap. A transaction
-that rolls back leaves the prior checkpoint in place. If a file disappears
-or fails a fingerprint check during enrichment, the batch counts it as
-`stale` and leaves it pending. Rescan the affected path before retrying.
+Scanning a subtree of an indexed root refreshes a view of that root.
+Scanning a larger root consolidates existing roots inside it in a single
+transaction. The owning root controls exclusions. If a directory cannot be
+enumerated, the index retains earlier observations under that directory
+and records a coverage gap. A transaction that rolls back leaves the prior
+checkpoint in place.
+
+If a file disappears or fails a fingerprint check during enrichment,
+Filegnos marks it `stale` and removes it from the pending queue. A scan that
+observes the file again requeues it. Successful enumeration of its parent
+can confirm its removal.
 
 A root's `generation` advances when a scan commits. Enrichment can change
 results without advancing that number. A complete scan describes the
@@ -104,9 +109,11 @@ writer at a time. A SQLite WAL checkpoint copies committed changes into the
 database file. A Filegnos checkpoint is the saved inventory with its scan
 generation and coverage.
 
-The default database is `.filegnos/index.sqlite` under the working
-directory. The server handles polling, enrichment, and requests in the
-same loop. A long scan or enrichment batch can delay responses.
+The default database, `~/.filegnos/index.sqlite`, belongs to the current
+user and is shared across working directories. A background writer handles
+polling and enrichment. The server processes requests sequentially through
+a separate read-only connection. Clients can see an empty index until the
+first scan commits.
 
 The [local API](api.md) supports a read-only subset of JSON-RPC over Unix
 domain sockets. Use the stream transport for paginated queries and check

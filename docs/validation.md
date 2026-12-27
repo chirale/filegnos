@@ -40,9 +40,9 @@ without updating the list, the report marks it `not_run`.
 
 | Capability | What the tests exercise | Linux and macOS | Windows |
 | --- | --- | --- | --- |
-| `unix_stream` | Stream sockets, framing, pagination, SQLite queries, and context maps | Required | Required |
+| `unix_stream` | Stream sockets, framing, pagination, SQLite queries, context maps, and reads during scans and enrichment | Required | Required |
 | `unix_datagram` | Datagram round trips, malformed JSON, and an unsupported method | Required | Optional |
-| `posix_permissions` | Retention of saved entries under an unreadable directory, socket directory access, and socket modes | Required | Inapplicable |
+| `posix_permissions` | Retention of saved entries under an unreadable directory, socket permissions, and private SQLite, WAL, and SHM files under a permissive umask | Required | Inapplicable |
 | `symlinks` | Recording directory symlinks without descending into them and declining to read through a file symlink | Required | Optional |
 | `hardlinks` | Separate logical byte counts by path and by file identity | Required | Required |
 | `filesystem_races` | A file changed during a read, replaced before opening, or removed before analysis | Required | Required |

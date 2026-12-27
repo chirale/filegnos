@@ -19,12 +19,14 @@ CAPABILITY_TESTS = {
     "unix_stream": [
         "test_filegnos_ipc.IPCTests.test_roundtrip_and_pagination",
         "test_filegnos_ipc.IPCTests.test_real_index_search_get_and_relations",
+        "test_filegnos_ipc.IPCTests.test_watch_and_enrichment_serve_last_committed_checkpoint",
         "test_filegnos_ipc.IPCTests.test_malformed_and_oversized_wire_input",
     ],
     "unix_datagram": [
         "test_filegnos_ipc.IPCTests.test_datagram_when_supported",
     ],
     "posix_permissions": [
+        "test_filegnos_state.StateTests.test_database_wal_and_shm_are_private_even_with_permissive_umask",
         "test_filegnos_core.CoreTests.test_real_unreadable_directory_preserves_checkpoint",
         "test_filegnos_ipc.IPCTests.test_shared_socket_parent_is_rejected",
         "test_filegnos_ipc.IPCTests.test_socket_permissions_are_private",

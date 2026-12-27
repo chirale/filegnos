@@ -48,10 +48,11 @@ python -m filegnos inspect ./filegnos/core.py
    `details.symbols` for definitions and line numbers. Open the source to
    verify the implementation.
 
-The default database is `.filegnos/index.sqlite` under the current working
-directory. Run subsequent commands there or pass `--db PATH` before the
-subcommand to select the same database. Keep it private. The index contains
-paths, symbols, and selected metadata.
+The default database is `~/.filegnos/index.sqlite`. All working directories
+share the same index for your account. Filegnos leaves earlier project
+indexes in place. Pass `--db .filegnos/index.sqlite` before the subcommand
+to use a previous checkout-local database. Keep the index private. It
+contains paths, symbols, and selected metadata.
 
 To install the `filegnos` command, run `python -m pip install .`. The build
 uses [setuptools](pyproject.toml). Running from a checkout requires no install.
@@ -73,6 +74,11 @@ parent subtree. Run a full `scan .` when you do not know what changed.
 A full scan still visits the directory tree. It can reuse previous content
 analysis for unchanged files.
 
+A scan inside a registered root refreshes a view of that root. Scanning
+a parent directory consolidates the smaller roots. Configure exclusions
+on the owning root. If analysis marks a file `stale`, rescan its path
+before retrying.
+
 ## Use Filegnos from a local client
 
 Start the server with `python -m filegnos serve`. In a second terminal in
@@ -84,7 +90,10 @@ python -m filegnos request '{"jsonrpc":"2.0","id":1,"method":"context","params":
 
 The [local API](docs/api.md) supports read-only requests over a Unix domain
 socket. The server can process pending files and poll directories with
-`--watch`. These operations can delay requests.
+`--watch`. A background writer updates the database while a separate
+read-only connection serves the last committed inventory. The default socket
+is `~/.filegnos/run/index.sock`. Override it with `--socket PATH` on both
+`serve` and `request`.
 
 For an agent, the map is a starting point. Its byte limit applies to one
 JSON result. It cannot predict how many tokens a task will take. The

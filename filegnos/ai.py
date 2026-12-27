@@ -100,8 +100,9 @@ def _resolve_alias(db, alias, root):
     """Resolve only indexed links in this root. Never open a link or its referent."""
     path, links = alias, []
     while path and within(path, root) and path not in links:
-        node = db.execute("SELECT kind,dev,ino,mtime_ns,ctime_ns FROM nodes WHERE path=? AND root=?",
-                          (path, root)).fetchone()
+        # A link-only refresh cannot establish that a stale blob is safe to retry.
+        node = db.execute("""SELECT kind,dev,ino,mtime_ns,ctime_ns FROM nodes
+                             WHERE path=? AND root=? AND semantic_status!='stale'""", (path, root)).fetchone()
         if not node:
             return None
         if node["kind"] == "file":
@@ -180,9 +181,8 @@ def pending_batches(db, limit):
     if manifests and len(manifests) < len(rows):
         del rows
         yield manifests
-        attempted = {row["path"] for row in manifests}
-        # A stale manifest remains pending; do not retry it in this call.
-        rows = [row for row in select() if row["path"] not in attempted][:limit - len(attempted)]
+        # All attempted manifests, including stale ones, have left pending.
+        rows = select()[:limit - len(manifests)]
     yield rows
 
 

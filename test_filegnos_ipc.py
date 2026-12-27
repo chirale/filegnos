@@ -4,10 +4,13 @@ import json
 import os
 from pathlib import Path
 import socket
+import sqlite3
 import stat
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 
 from filegnos.ipc import IndexServer, MAX_FRAME, request, unix_available, unix_socket, unix_connect
 
@@ -72,6 +75,41 @@ class ProtocolTests(unittest.TestCase):
         self.assertLess(len(self.server.handle(huge_id)), 1024)
 
 
+class MaintenanceTests(unittest.TestCase):
+    def test_enrichment_retries_a_busy_writer_and_propagates_other_errors(self):
+        from filegnos import Index, cli
+
+        args = cli.parser().parse_args(["serve"])
+        stop = threading.Event()
+        with tempfile.TemporaryDirectory() as tmp, Index(Path(tmp).resolve() / "index.sqlite") as writer:
+            root = Path(tmp).resolve() / "project"
+            root.mkdir()
+            source = root / "example.py"
+            source.write_text("import json")
+            writer.scan(root)
+            writer.db.execute("PRAGMA busy_timeout=1")
+            with Index(writer.path) as other, patch.object(cli, "time") as clock:
+                other.db.execute("BEGIN IMMEDIATE")
+                clock.monotonic.return_value = 0
+
+                def advance(delay):
+                    self.assertEqual(delay, 1)
+                    clock.monotonic.return_value += delay
+                    if clock.monotonic.return_value == 2:
+                        self.assertEqual(writer.get(source)["semantic_status"], "pending")
+                        other.db.rollback()
+                    elif clock.monotonic.return_value == 3:
+                        self.assertEqual(writer.get(source)["semantic_status"], "ready")
+                        writer.db.execute("PRAGMA query_only=ON")
+                    elif clock.monotonic.return_value > 3:
+                        self.fail("The writer ignored a non-transient error")
+
+                with patch.object(stop, "wait", side_effect=advance), \
+                        self.assertRaises(sqlite3.OperationalError) as cm:
+                    cli._maintain(writer, args, stop)
+                self.assertEqual(cm.exception.sqlite_errorcode, sqlite3.SQLITE_READONLY)
+
+
 @unittest.skipUnless(unix_available(), "AF_UNIX unavailable")
 class IPCTests(unittest.TestCase):
     def setUp(self):
@@ -110,6 +148,58 @@ class IPCTests(unittest.TestCase):
         self.assertEqual(self.rpc("children", {"path": "root", "offset": 1})["result"], [])
         self.assertEqual(self.rpc("get", {"path": "root"})["result"], {"path": "root"})
         self.assertTrue(self.rpc("capabilities")["result"]["read_only"])
+
+    def test_watch_and_enrichment_serve_last_committed_checkpoint(self):
+        from filegnos import Index, cli
+
+        base = self.path.parent
+        root = base / "project"
+        root.mkdir()
+        module = root / "example.py"
+        module.write_text("import json")
+        endpoint = base / "live.sock"
+        args = cli.parser().parse_args(["serve", "--socket", str(endpoint),
+                                        "--watch", str(root), "--interval", "60"])
+        stop, scanning, parsing = threading.Event(), threading.Event(), threading.Event()
+        commit_scan, finish_parse = threading.Event(), threading.Event()
+
+        def rpc(method, **params):
+            message = dict(jsonrpc="2.0", id=1, method=method, params=params)
+            return request(endpoint, message, timeout=3)["result"]
+
+        with Index(base / "live.sqlite") as writer, ThreadPoolExecutor(1) as pool:
+            writer.scan(root)
+            module.write_text("import pathlib")
+            totals, extract = writer._totals, writer._extract
+
+            def paused_scan(path):
+                scanning.set()  # Updated nodes are still uncommitted.
+                self.assertTrue(commit_scan.wait(10))
+                totals(path)
+
+            def paused_parse(row, budget):
+                parsing.set()
+                self.assertTrue(finish_parse.wait(10))
+                return extract(row, budget)
+
+            with patch.object(writer, "_totals", paused_scan), patch.object(writer, "_extract", paused_parse), \
+                    patch.object(cli, "_json"):
+                job = pool.submit(cli._serve, writer, args, stop)
+                try:
+                    self.assertTrue(scanning.wait(5))
+                    self.assertEqual(rpc("status")["roots"][0]["generation"], 1)
+                    self.assertEqual(rpc("search", query="example.py")[0]["generation"], 1)
+                    commit_scan.set()
+                    self.assertTrue(parsing.wait(5))
+                    self.assertEqual(rpc("context", path=str(root))["generation"], 2)
+                    self.assertEqual(rpc("get", path=str(module))["semantic_status"], "pending")
+                finally:
+                    stop.set()
+                    commit_scan.set()
+                    finish_parse.set()
+                    job.result(timeout=5)
+            self.assertEqual(writer.get(module)["semantic_status"], "ready")
+            self.assertFalse(endpoint.exists())
 
     def test_real_index_search_get_and_relations(self):
         from filegnos.core import Index

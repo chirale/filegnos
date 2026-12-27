@@ -19,16 +19,18 @@ python -m filegnos map . --max-bytes 8192
 python -m filegnos browse .
 ```
 
-The database defaults to `.filegnos/index.sqlite` in the working directory.
-The default socket is `.filegnos/run/index.sock`. Put `--db PATH` before the
-subcommand to select a different database. Keep databases, socket endpoints,
-test reports, and benchmark fixtures out of version control.
+The per-user defaults are `~/.filegnos/index.sqlite` for the database and
+`~/.filegnos/run/index.sock` for the socket. Put `--db PATH` before the
+subcommand to select another database, including an earlier checkout-local
+index. Keep databases, socket endpoints, test reports, and benchmark
+fixtures out of version control.
 
 ## Where to make changes
 
 | Area | Implementation | Tests |
 | --- | --- | --- |
 | SQLite schema, scans, invalidation, analysis queue, and context maps | [core.py](../filegnos/core.py) | [Core](../test_filegnos_core.py) |
+| Per-user defaults, private state files, and reader isolation | [state.py](../filegnos/state.py), [core.py](../filegnos/core.py) | [State](../test_filegnos_state.py) |
 | Path boundaries, exclusions, coverage, and disk usage | [paths.py](../filegnos/paths.py), [usage.py](../filegnos/usage.py) | [Usage](../test_filegnos_usage.py) |
 | Project membership, source filters, and Python parser coverage | [code_context.py](../filegnos/code_context.py) | [Code context](../test_filegnos_context.py) |
 | Model stores, aliases, queue priorities, and runtime clues | [ai.py](../filegnos/ai.py), [engines.py](../filegnos/engines.py) | [Model stores](../test_filegnos_ai.py), [engines](../test_filegnos_engines.py) |
@@ -41,7 +43,9 @@ test reports, and benchmark fixtures out of version control.
 - **Scanning.** A full scan enumerates metadata throughout the included tree.
   It records symlinks without descending into them. `scan --enrich 0` skips
   content analysis. A targeted refresh uses caller-supplied `--changed`
-  paths to revisit parent subtrees. Roots in a database cannot overlap.
+  paths to revisit parent subtrees. Scanning inside an indexed root refreshes
+  a view of that root. Scanning a larger root consolidates nested roots
+  in one transaction. Set exclusions on the owning root.
 - **Coverage.** A scan publishes its results at transaction commit. If a
   directory cannot be enumerated, preserve prior observations for that
   branch and report the gap. A rolled-back scan leaves the previous
@@ -49,9 +53,10 @@ test reports, and benchmark fixtures out of version control.
   Enrichment can change results within the same generation.
 - **Analysis.** Reuse saved results when metadata fingerprints still match.
   A change to the extractor version invalidates derived file details. Up to
-  four workers read files within the configured byte limit. An identity
-  mismatch increments the batch's `stale` count and leaves the file pending.
-  Rescan the affected path. Use `enrich --retry` for `skipped` and `error`.
+  four workers read files within the configured byte limit. A failed
+  identity check leaves the file in the persistent `stale` state until a
+  scan observes that path again. Use `enrich --retry` for `skipped` and
+  `error` only.
 - **Evidence.** Keep project membership separate from file type. A header
   can identify a container format without proving that the weights are
   complete or that a given runtime can load them. Python imports and
@@ -61,8 +66,9 @@ test reports, and benchmark fixtures out of version control.
   report flags missing allocation information and uncertain file identities.
   None of these totals establishes how much space deletion would free.
 - **Clients.** The [local API](api.md#methods) exposes queries only. The
-  server handles requests sequentially. Polling and enrichment can delay
-  replies. Offset pagination does not hold a snapshot across requests.
+  server handles requests sequentially on a read-only SQLite connection.
+  One background writer handles polling and enrichment. Offset pagination
+  does not hold a snapshot across requests.
 
 ## Known limits and useful experiments
 
@@ -70,8 +76,8 @@ test reports, and benchmark fixtures out of version control.
    Native filesystem event feeds are future work. Any journal-based design
    needs a way to recover when events are lost or a cursor expires.
 2. **Reader latency.** Measure how long clients wait during scans and
-   enrichment. Test whether a separate reader can continue serving a
-   committed checkpoint while a writer refreshes the index.
+   enrichment. Test pagination while a writer refreshes the index and
+   measure how long a new inventory takes to become available.
 3. **Context selection.** Search matches substrings of paths. Only Python
    gets symbol extraction. [Context maps](guide.md#context-maps) select
    entries by category and apparent size. The proposed

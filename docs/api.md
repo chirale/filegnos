@@ -21,11 +21,12 @@ python -m filegnos scan .
 python -m filegnos serve --datagram
 ```
 
-By default, the database is `.filegnos/index.sqlite` and the socket is
-`.filegnos/run/index.sock`, both relative to the working directory. To change
-the database, pass `--db PATH` before `scan` and `serve`. The socket path is
-independent of `--db`. To change it, pass `--socket PATH` after both `serve`
-and `request`. Give each server its own socket.
+By default, the database is `~/.filegnos/index.sqlite` and the socket is
+`~/.filegnos/run/index.sock`. Both are shared across the user's working
+directories. To select a different database, pass `--db PATH` before
+`scan` and `serve`. The socket path is independent of `--db`. To change it,
+pass `--socket PATH` after both `serve` and `request`. Give each server its
+own socket.
 
 In a second terminal in the same directory, ask the server which transports,
 methods, metrics, and limits it supports. These examples use POSIX shell quoting.
@@ -39,9 +40,10 @@ The Python client uses the stream socket and returns the decoded response
 envelope. Check for an `error` field before accessing `result`.
 
 ```python
+from pathlib import Path
 from filegnos.ipc import request
 
-response = request(".filegnos/run/index.sock", {
+response = request(Path.home() / ".filegnos/run/index.sock", {
     "jsonrpc": "2.0", "id": 3, "method": "status"
 })
 if "error" in response:
@@ -59,16 +61,20 @@ with `--watch`. Repeat the flag for additional roots.
 python -m filegnos serve --watch . --interval 30 --enrich-batch 10
 ```
 
-The server scans watched roots before opening the socket. Each pass walks
-their metadata again. The next interval starts when the pass finishes
+The server opens the socket before starting the background writer. That
+writer scans watched roots and repeats the metadata walk at the configured
+interval. The next interval starts when the pass finishes
 (default 30 seconds, minimum 1 second). The server also processes up to
 10 pending files per enrichment batch by default, even without `--watch`.
-It waits at least one second between batches. Set `--enrich-batch 0` to
-disable this work.
+It waits at least one second between batches. If another writer holds the
+database past SQLite's lock timeout, the server logs the conflict and retries
+enrichment on the next batch. Set `--enrich-batch 0` to disable this work.
 
-The server handles one client at a time. Both scanning and enrichment run in
-the request loop and can delay replies. For a stable inventory across several
-calls, omit `--watch`, set `--enrich-batch 0`, and pause other writers.
+The server handles one client at a time on a separate read-only SQLite
+connection. Each query sees committed data as of the start of its read.
+A new database may appear empty until the first scan commits. For a stable
+inventory across several calls, omit `--watch`, set `--enrich-batch 0`, and
+pause other writers.
 
 ## Methods
 
@@ -108,6 +114,9 @@ virtual environment, and cache directories.
 - With `summary=true`, `summary.matches`, `summary.sources`, and `summary.ast`
   cover all matching paths before pagination. Use the Python abstract syntax
   tree (AST) counts to check how many eligible files have been parsed.
+  `summary.ast.stale` counts Python files awaiting a rescan after an identity
+  check failed. The same state appears in the node's `semantic_status` and
+  in the `semantic` counts returned by `status` for the whole database.
 
 The [context map](guide.md#context-maps) selects nodes by category and apparent
 size. Its `coverage_complete` flag describes the owning root. Check `truncated`

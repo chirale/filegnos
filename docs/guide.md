@@ -44,10 +44,12 @@ belong to other roots.
 
 ### Choose a database and scan roots
 
-By default, Filegnos uses `.filegnos/index.sqlite` relative to the current
-working directory. It skips that state directory when scanning. Changing
-directories can select a different database. Put the global `--db` option
-before the subcommand to use an explicit path.
+By default, Filegnos uses `~/.filegnos/index.sqlite` across working
+directories for the current user. Scans skip nested `.filegnos` directories.
+Filegnos leaves older project indexes in place and does not import them.
+Run `python -m filegnos --db .filegnos/index.sqlite status` to inspect an
+earlier checkout-local index. To build the new inventory, scan each root.
+Put the global `--db` option before the subcommand to select a different path.
 
 ```sh
 python -m filegnos --db .filegnos/trial.sqlite scan .
@@ -55,9 +57,16 @@ python -m filegnos --db .filegnos/trial.sqlite status
 ```
 
 A root must be a real directory. Filegnos rejects a symlink or reparse point
-as the root. One database can contain several disjoint roots. If `projects`
-is already indexed, query `projects/app` through that root. Registering
-overlapping roots in the same database fails.
+as the root. If you scan `projects` and later scan `projects/app`, the
+second scan refreshes that subtree. The result identifies `projects/app`
+as the `view` and `projects` as the owning `root`. The generation and
+totals belong to the root. Configure exclusions on the owning root.
+
+In the reverse order, scanning the parent consolidates the smaller roots
+in one transaction and reuses valid analysis. Unless you override the saved
+lists, the scan inherits their combined exclusions, including mount types.
+If an access error prevents Filegnos from attaching an existing root, the
+transaction rolls back. Use separate databases for independent policies.
 
 To add a second project, replace `../other-project` with an existing sibling
 directory containing a `pyproject.toml` file.
@@ -69,7 +78,16 @@ python -m filegnos inspect ../other-project/pyproject.toml
 python -m filegnos relations ../other-project/pyproject.toml
 ```
 
-Keep the database and its SQLite sidecar files in a private local directory.
+Run as an ordinary user. On POSIX, Filegnos checks ownership and uses
+mode `0700` for the state directory and `0600` for the database, SQLite
+sidecar files, and sockets. It rejects symlinks at the state directory and
+links to database files. A custom `--db` path can have an existing parent
+directory whose permissions Filegnos leaves unchanged. Choose a trusted
+local directory. If the database is missing but a file with the same name
+and a `-wal`, `-shm`, or `-journal` suffix exists, Filegnos refuses to
+create the database. Check those files before choosing a new path.
+On Windows, access depends on directory ACLs.
+
 The index can retain filenames, symbols, and other metadata after access
 to the original files changes. Directory listing permissions and file read
 permissions are separate. A visible path may still fail enrichment.
@@ -97,7 +115,8 @@ python -m filegnos scan . --changed ./filegnos/core.py --changed ./docs/guide.md
   Filegnos revisits each parent subtree to detect deletions and changes to
   project markers. It can start higher if it needs an existing indexed
   ancestor. A change at the top level can trigger a walk of the entire root.
-  Directory totals are recomputed across the root in either mode.
+  Targeted refreshes recompute totals for the visited directories and
+  their ancestors. Other branches contribute their saved totals.
 
 Check `roots[].complete`, `errors`, and `scanned_ns` in `status`. When a
 directory cannot be enumerated, Filegnos retains earlier records below it
@@ -170,10 +189,13 @@ Use `semantic_status` to decide whether a record can answer your question.
 | `ready` | Applicable checks finished or the entry needs no content read. | Inspect the evidence. A generic file may have had only its first few bytes checked. |
 | `skipped` | A policy or parser limit stopped analysis. | Check the reason before increasing the budget. |
 | `error` | A read or parser failed. | Check the recorded error and fix the input or permissions. |
+| `stale` | The file or alias chain failed an identity check. | Run `scan ROOT --changed PATH` or wait for a polling pass. |
 
-If a file changes or disappears before an extractor can verify it, the batch
-counts it as `stale` and leaves it pending. Refresh the affected path before
-trying again.
+A `stale` record stays out of the pending queue across restarts. A scan that
+observes the file again requeues it. Refreshing only a Safetensors alias
+cannot requeue a stale target in another subtree. If the file disappeared,
+a successful scan of its parent removes the record. An unreadable branch
+retains earlier observations.
 
 ```sh
 python -m filegnos enrich --limit 25 --max-bytes 524288
@@ -433,7 +455,7 @@ python -m filegnos request '{"jsonrpc":"2.0","id":2,"method":"search","params":{
 
 The server prints its capabilities at startup. The primary transport is a
 Unix domain stream socket. `--datagram` also attempts to enable datagrams.
-The default socket is `.filegnos/run/index.sock`. Use the same `--socket PATH`
+The default socket is `~/.filegnos/run/index.sock`. Use the same `--socket PATH`
 on both commands to override it. The socket path is independent of `--db`.
 Clients can query every root in the selected database. Use separate databases
 and sockets for different access scopes.
@@ -447,8 +469,10 @@ restart the server with polling enabled.
 python -m filegnos serve --watch . --interval 30
 ```
 
-Repeat `--watch` for additional roots. The server scans watched roots before
-opening the socket. Scans and enrichment batches delay other requests.
+Repeat `--watch` for additional roots. The server opens its socket before
+starting the background writer. That writer handles scans and enrichment.
+A separate read-only SQLite connection serves the last committed data, so
+a new inventory can appear empty until the first scan commits.
 Polling revisits metadata and reuses valid analysis. The interval starts
 after a pass finishes and defaults to 30 seconds, with a minimum of one
 second. Stop the server with Ctrl+C.

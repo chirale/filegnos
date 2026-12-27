@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 from pathlib import Path
 import sqlite3
 import sys
+import threading
 import time
 
 from .ipc import IndexServer, request
+from .state import private_directory, state_directory
 from .usage import METRICS
 
 
@@ -127,7 +130,7 @@ def _browse(index, path, metric):
 
 def parser():
     result = argparse.ArgumentParser(prog="filegnos", description="Persistent, local semantic filesystem index")
-    result.add_argument("--db", default=".filegnos/index.sqlite", help="SQLite checkpoint path")
+    result.add_argument("--db", help="SQLite checkpoint path (default: ~/.filegnos/index.sqlite)")
     sub = result.add_subparsers(dest="command", required=True)
     scan = sub.add_parser("scan", help="Reconcile filesystem metadata with the saved checkpoint")
     scan.add_argument("root")
@@ -176,23 +179,79 @@ def parser():
     for command in (usage, tree, browse):
         command.add_argument("--metric", choices=METRICS, default="logical-paths")
     serve = sub.add_parser("serve", help="Expose a read-only local Unix socket API")
-    serve.add_argument("--socket", default=".filegnos/run/index.sock")
+    serve.add_argument("--socket", help="Unix socket (default: ~/.filegnos/run/index.sock)")
     serve.add_argument("--datagram", action="store_true", help="Also try SOCK_DGRAM at SOCKET.dgram")
     serve.add_argument("--enrich-batch", type=_natural, default=10,
-                       help="Pending files processed per idle tick; 0 disables enrichment")
+                       help="Pending files per background batch; 0 disables enrichment")
     serve.add_argument("--watch", action="append", metavar="ROOT",
                        help="Poll this root for metadata changes (repeatable, full O(N) walks)")
     serve.add_argument("--interval", type=_interval, default=30.0,
-                       help="Seconds between polling passes; queries pause during each scan")
+                       help="Seconds between background polling passes")
     rpc = sub.add_parser("request", help="Send a JSON-RPC stream request")
-    rpc.add_argument("--socket", default=".filegnos/run/index.sock")
+    rpc.add_argument("--socket", help="Unix socket (default: ~/.filegnos/run/index.sock)")
     rpc.add_argument("json", help="A JSON-RPC 2.0 request object (include id for a response)")
     return result
+
+
+def _maintain(index, args, stop):
+    """A single writer, with no accumulation of work while a pass is running."""
+    next_scan = time.monotonic() if args.watch else math.inf
+    next_batch = time.monotonic() + 1 if args.enrich_batch else math.inf
+    while not stop.is_set():
+        if time.monotonic() >= next_scan:
+            for root in args.watch:
+                if stop.is_set():
+                    return
+                try:
+                    result = index.scan(root)
+                    print(json.dumps({"watch_scan": result}, ensure_ascii=True), file=sys.stderr)
+                except (OSError, ValueError, sqlite3.Error) as exc:
+                    print(f"filegnos watch: {_safe(exc)}", file=sys.stderr)
+            next_scan = time.monotonic() + args.interval
+        if not stop.is_set() and time.monotonic() >= next_batch:
+            try:
+                index.enrich(limit=args.enrich_batch)
+            except sqlite3.OperationalError as exc:
+                # Another CLI scan can outlast the busy timeout. Retry on the
+                # next tick, including extended BUSY and LOCKED result codes.
+                primary = getattr(exc, "sqlite_errorcode", 0) & 0xff
+                if primary not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                    raise
+                print(f"filegnos enrich: {_safe(exc)}. Retrying next batch.", file=sys.stderr)
+            next_batch = time.monotonic() + 1
+        delay = min(next_scan, next_batch) - time.monotonic()
+        stop.wait(min(threading.TIMEOUT_MAX, max(0, delay)))
+
+
+def _serve(writer, args, stop=None):
+    from .core import Index
+    if args.enrich_batch > 100000:
+        raise ValueError("--enrich-batch must be between 0 and 100000")
+    stop = stop or threading.Event()
+    with Index(writer.path, read_only=True) as reader, \
+            IndexServer(reader, args.socket, datagram=args.datagram) as server, \
+            ThreadPoolExecutor(max_workers=1, thread_name_prefix="filegnos-writer") as pool:
+        _json(server.capabilities())
+        sys.stdout.flush()
+        try:
+            job = pool.submit(_maintain, writer, args, stop) if args.watch or args.enrich_batch else None
+            while not stop.is_set():
+                if job and job.done():
+                    job.result()  # Propagate unexpected failures to the CLI.
+                    break
+                server.serve_once()
+        finally:
+            stop.set()  # Join the writer before closing its database.
 
 
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
+        if args.command in ("serve", "request") and args.socket is None:
+            state = state_directory()
+            if args.command == "serve":
+                private_directory(state)
+            args.socket = str(state / "run" / "index.sock")
         if args.command == "request":
             response = request(args.socket, json.loads(args.json))
             _json(response)
@@ -232,27 +291,7 @@ def main(argv=None):
             elif args.command == "browse":
                 return _browse(index, args.path, args.metric)
             elif args.command == "serve":
-                for root in args.watch or []:
-                    result = index.scan(root)
-                    print(json.dumps({"watch_scan": result}, ensure_ascii=True), file=sys.stderr)
-                with IndexServer(index, args.socket, datagram=args.datagram) as server:
-                    _json(server.capabilities())
-                    sys.stdout.flush()
-                    next_enrichment = time.monotonic() + 1.0
-                    next_scan = time.monotonic() + args.interval
-                    while True:
-                        server.serve_once()
-                        if args.watch and time.monotonic() >= next_scan:
-                            for root in args.watch:
-                                try:
-                                    result = index.scan(root)
-                                    print(json.dumps({"watch_scan": result}, ensure_ascii=True), file=sys.stderr)
-                                except (OSError, ValueError, sqlite3.Error) as exc:
-                                    print(f"filegnos watch: {_safe(exc)}", file=sys.stderr)
-                            next_scan = time.monotonic() + args.interval
-                        if args.enrich_batch and time.monotonic() >= next_enrichment:
-                            index.enrich(limit=args.enrich_batch)
-                            next_enrichment = time.monotonic() + 1.0
+                _serve(index, args)
         return 0
     except KeyboardInterrupt:
         return 130

@@ -132,7 +132,7 @@ def search(index, query, category, limit, offset, language, summary, **filters):
             json_array_length(details,'$.symbols') AS symbols,
             json_array_length(details,'$.relations') AS relations"""
     counts = dict(matches=0, sources=0, ast=dict(eligible=0, parsed=0, truncated=0,
-                  symbols=0, relations=0, pending=0, skipped=0, error=0))
+                  symbols=0, relations=0, pending=0, stale=0, skipped=0, error=0))
     nodes = []
     for row in index.db.execute("SELECT " + fields + " FROM nodes" + where + order, params):
         if filters:
