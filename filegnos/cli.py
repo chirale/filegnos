@@ -145,6 +145,11 @@ def parser():
     enrich.add_argument("--max-bytes", type=_natural, default=262144)
     enrich.add_argument("--retry", action="store_true", help="Retry files previously skipped or failed")
     sub.add_parser("status", help="Coverage, pending work and checkpoint status")
+    models = sub.add_parser("models", help="List indexed models and saved comparisons as JSON")
+    models.add_argument("path", nargs="?", help="Limit to an indexed file or subtree")
+    models.add_argument("--verify", action="store_true", help="Check headers, tensor ranges and storage")
+    models.add_argument("--compare", action="store_true",
+                        help="Verify and fully hash potential duplicates and matching tensor schemas")
     usage = sub.add_parser("usage", help="Export regular-file totals, categories, hard links and coverage as JSON")
     usage.add_argument("path")
     usage.add_argument("--limit", type=_natural, help="Page branch, alias and gap details only (default: all)")
@@ -269,6 +274,11 @@ def main(argv=None):
                 _json(index.enrich(limit=args.limit, max_bytes=args.max_bytes, retry=args.retry))
             elif args.command == "status":
                 _json(index.status())
+            elif args.command == "models":
+                if args.verify or args.compare:
+                    _json(index.verify_models(args.path, compare=args.compare))
+                else:
+                    _json(index.models(args.path))
             elif args.command == "usage":
                 _json(index.usage(args.path, metric=args.metric, limit=args.limit, offset=args.offset))
             elif args.command == "tree":

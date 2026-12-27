@@ -61,6 +61,8 @@ class CodeContext:
         engine = engines.context(self.db, node)
         if engine:
             node["engine_context"] = engine
+        if node["category"] == "model":
+            node["model_identity"] = engines.model_identity(self.db, node)
         return node
 
 

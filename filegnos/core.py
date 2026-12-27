@@ -30,6 +30,7 @@ class Index:
     """One SQLite database, many nonoverlapping roots. Queries never read contents."""
 
     def __init__(self, db_path=None, *, read_only=False):
+        self.read_only = read_only
         self.path = canonical(state_directory() / "index.sqlite" if db_path is None else db_path)
         self.lock = threading.RLock()
         if read_only:
@@ -409,7 +410,8 @@ class Index:
                 return None, 0
             # The extractor checks all path components itself. Repeating that
             # check here made metadata I/O dominate bounded content analysis.
-            result = enrich_file(row["path"], max_bytes=max_bytes, safetensors_alias=alias)
+            result = enrich_file(row["path"], max_bytes=max_bytes, safetensors_alias=alias,
+                                 ollama_config=bool(row["ollama_config"]))
             if (fingerprint(os.lstat(row["path"])) != expected
                     or alias and ai.alias_state(chain, row["path"], row["root"]) != links):
                 return None, result.get("bytes_read", 0)
@@ -449,6 +451,16 @@ class Index:
                 effective = json.loads(row["quick"])
                 effective.update({k: v for k, v in result.items()
                                   if k in {"category", "format", "confidence", "evidence"}})
+                # Retrying bounded metadata extraction on an unchanged, large
+                # GGUF must not discard a separate, expensive model comparison.
+                if (row["category"] == effective["category"] == "model"
+                        and row["format"] == effective.get("format")):
+                    prior = json.loads(row["details"]).get("metadata", {})
+                    for field in ("layout", "storage", "comparison"):
+                        if field in prior:
+                            result["metadata"][field] = prior[field]
+                    if prior.get("layout", {}).get("layout_status") == "incomplete":
+                        result["metadata"]["download_status"] = "incomplete"
                 self.db.execute("UPDATE nodes SET details=?,semantic_status=?,category=?,format=?,confidence=?,evidence=? WHERE path=?",
                                 (json.dumps(result), state, effective["category"], effective.get("format"),
                                  effective["confidence"], json.dumps(effective["evidence"]), row["path"]))
@@ -456,6 +468,7 @@ class Index:
                 for edge in result.get("relations", []):
                     self.db.execute("INSERT INTO edges VALUES(?,?,?,?)", (row["path"], edge["relation"],
                                     edge["target"], json.dumps(edge.get("evidence"))))
+                    ai.queue_config(self.db, row["root"], edge)
                 stats["processed"] += 1
                 stats[state] += 1
         return stats
@@ -472,6 +485,16 @@ class Index:
     def _page(limit, offset):
         if type(limit) is not int or not 1 <= limit <= 1000 or type(offset) is not int or offset < 0:
             raise ValueError("limit must be 1..1000 and offset nonnegative")
+
+    def models(self, path=None):
+        """Return model identity and saved comparisons without opening any weights."""
+        from .models import report
+        return report(self, path)
+
+    def verify_models(self, path=None, *, compare=False):
+        """Check model layouts and storage, optionally comparing candidate files."""
+        from .models import verify
+        return verify(self, path, compare)
 
     def status(self):
         with self._snapshot():

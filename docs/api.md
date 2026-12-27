@@ -140,6 +140,22 @@ can also be partial.
 - A node from `get` or `search` can include `engine_context`. It records
   clues about runtime components. Compatibility still requires verification.
 
+### Inspect model evidence
+
+For recognized models, `get` and `search` return `model_identity` with
+architecture, model name, variant, quantization, source, role, tags, download
+status and evidence. Missing identity fields can be `null`. Check
+`tags_truncated` before interpreting a list of registry tags as exhaustive.
+`details.metadata` can include saved `layout`, `storage` and `comparison`
+objects. The socket API never starts a file comparison.
+
+In Python, `Index.models(path=None)` returns a checkpoint report.
+`Index.verify_models(path=None, compare=False)` requires a writable index
+and returns the report with a `verification` section. Set `compare=True`
+to stream candidate files. The [model guide](guide.md#verify-and-compare-models)
+describes the groups, read limits and scope. Check for `stale` files and
+`concurrent_updates` before treating a pass as complete.
+
 ### Measure disk usage
 
 ```json

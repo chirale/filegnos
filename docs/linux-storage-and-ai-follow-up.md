@@ -1,11 +1,12 @@
 # Linux follow-up — disk usage and model detection
 
-Two further runs on December 27, 2026, tested changes prompted by the
+Follow-up runs on December 27, 2026, tested changes prompted by the
 [initial Linux field report](linux-storage-and-ai.md). The second run
 recognized 38 model containers automatically. The [third run](#third-run-with-chained-symbolic-links)
 recognized two more after Filegnos added support for chained symbolic
-links. The scans did not establish how many other containers might be
-present.
+links. The [model verification run](#model-verification-run) distinguished
+11 installed weight files from other containers and detected two truncated
+downloads. Coverage is relative to the 40 known containers on this machine.
 
 ## Second run
 
@@ -174,3 +175,97 @@ links. Size and block count matched the extended export for 1,161,686 files.
 The remaining 15 files common to both inventories also differed in timestamp.
 Six paths appeared only in the later ncdu export. Those changes accounted
 for the full 492,073-byte difference in apparent size by path.
+
+## Model verification run
+
+On December 27, 2026, we built a fresh index using extractor version 3 in
+a working tree based on `0995e49`. We used the same Linux host, unprivileged
+account, tools, root and six exclusions as in the second run. System caches
+remained in place. The first 986 enrichment attempts took 2.95 seconds and
+identified **all 40 known containers**, 30 GGUF and 10 Safetensors. The
+1 MiB per-file limit applied to both enrichment batches. Another 23,402
+attempts took 8.87 seconds and found no additional containers. Four
+non-model paths became stale. The 40 matched the baseline by path, device,
+inode, size, mtime and ctime.
+
+### Installed files and downloads
+
+The 40 files totaled 261.65 GiB. Eleven Ollama manifests referenced 34
+distinct blobs through 40 resolved references. Only 12 of these blobs were
+recognized containers, including 11 weight files (95.04 GiB) and one
+projector (0.87 GiB). The remaining 28 containers comprised 12 downloads,
+six working copies, eight cached files and two local vocabularies. Path
+hints supplied the non-store classifications. We did not run inference.
+
+| GGUF architecture | Files | All files (GiB) | Installed weights | Installed (GiB) | Incomplete (GiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `gemma3` | 5 | 43.61 | 2 | 14.40 | 14.81 |
+| `qwen35` | 11 | 135.76 | 4 | 50.52 | 3.90 |
+| `qwen3vl` | 1 | 5.72 | 1 | 5.72 | 0 |
+
+Gemma 3 included two Q4_K_M variants, the 12B release (7.59 GiB) and
+Heretic (6.81 GiB), a downloaded copy of each and an unfinished F16 file.
+The `qwen35` architecture included several Qwen3.8 variants and a repaired
+working copy. Two installed tags contained `iq3_xxs` while the GGUF headers
+identified IQ3_S. The report keeps registry tags separate from quantization.
+
+### Tensor bounds
+
+Running `models / --verify` took 8.73 seconds and parsed 338,286,923 header
+bytes. Thirty-eight layouts passed the range checks, including the two
+vocabularies. Two files ended inside a tensor. Counting only tensors that
+start beyond the end would miss one damaged tensor in each file.
+
+| Download | Actual bytes | Minimum required bytes | Tensors crossing or beyond EOF | Total tensors |
+| --- | ---: | ---: | ---: | ---: |
+| Gemma 3 F16 with a `.partial` suffix | 15,904,800,768 | 24,392,811,136 | 663 | 1,065 |
+| Qwen3.8 27B Heretic Q4_K_M with a regular `.gguf` suffix | 4,189,368,320 | 16,547,400,032 | 714 | 851 |
+
+### Duplicates, repacked weights and shared storage
+
+The first `models / --compare` pass streamed 234,693,075,316 bytes
+(218.57 GiB) across 22 candidate files in 498.29 seconds, including
+verification. All 19 whole-file SHA-256 values available from the earlier
+independent Gemma and Qwen comparison matched. A second pass checked
+the headers and refreshed extent evidence in 9.23 seconds. It reused all
+22 hashes. Reading the same saved report took 0.16 seconds.
+
+| Evidence | Pairs | Findings |
+| --- | ---: | --- |
+| Identical file SHA-256 | 4 | Gemma 3 12B, Gemma 3 Heretic, Qwen3.8 27B and Juggernaut XL |
+| Same named tensors with different container hashes | 6 | Three Gemma 4 variants, Huihui, GSQ-RCO and Qwen38 Ara v5 |
+| Same fully shared Btrfs extent map | 3 | The identical pairs for Gemma 3 12B, Qwen3.8 27B and Juggernaut XL |
+
+The four identical pairs accounted for **36.67 GiB of extra logical
+bytes**. The three shared pairs overlap that total. The fourth pair lacked
+a matching shared map. The test did not establish how much space deleting
+any file would free.
+
+For GSQ-RCO, the named-tensor comparison recognized a match despite 15
+tensors changing position. Four files identified themselves as Qwen38
+Ara v5. Only one download matched the installed weights. The repaired
+working copy had the same size but different tensor contents. A fourth
+file had 188 trailing bytes and also differed in tensor contents.
+
+### Filesystem cross-check
+
+The fresh scan recorded 1,346,686 entries in 146.27 seconds including the
+SQLite commit. It made no content reads. The standard ncdu export took
+2.44 seconds and the extended export took 2.70 seconds. GNU du took
+11.02 seconds for a whole-tree summary. For regular files, `find` took
+1.84 seconds and three concurrent du passes took another 4.00 seconds.
+Filegnos also persisted an index. These wall times cover different work.
+
+| Regular-file metric (bytes) | Filegnos | ncdu extended | GNU du |
+| --- | ---: | ---: | ---: |
+| Apparent size by path | 479,974,144,504 | 479,979,641,467 | 479,979,660,439 |
+| Apparent size by inode | 465,704,132,234 | 465,709,629,197 | 465,709,648,169 |
+| Allocated bytes by inode | 467,848,273,920 | 467,853,778,944 | 467,853,799,424 |
+
+To match Filegnos, we removed 98 nested `.filegnos` state files from
+the external totals. All three tools attributed 14,270,012,270 apparent
+bytes to additional hard links. Filegnos and ncdu encountered the same
+56 inaccessible directories. They agreed on length and block count for
+1,162,155 paths. Eighteen files changed size or allocation and timestamp,
+four paths disappeared and six appeared between inventories. These changes
+accounted for the entire 5,496,963-byte difference by path.

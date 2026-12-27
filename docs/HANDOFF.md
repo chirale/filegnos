@@ -34,6 +34,7 @@ fixtures out of version control.
 | Path boundaries, exclusions, coverage, and disk usage | [paths.py](../filegnos/paths.py), [usage.py](../filegnos/usage.py) | [Usage](../test_filegnos_usage.py) |
 | Project membership, source filters, and Python parser coverage | [code_context.py](../filegnos/code_context.py) | [Code context](../test_filegnos_context.py) |
 | Model stores, aliases, queue priorities, and runtime clues | [ai.py](../filegnos/ai.py), [engines.py](../filegnos/engines.py) | [Model stores](../test_filegnos_ai.py), [engines](../test_filegnos_engines.py) |
+| Model identity, tensor ranges, comparisons and storage sharing | [engines.py](../filegnos/engines.py), [tensor_layout.py](../filegnos/tensor_layout.py), [models.py](../filegnos/models.py), [extents.py](../filegnos/extents.py) | [Identity](../test_filegnos_identity.py), [layouts](../test_filegnos_layout.py), [reports](../test_filegnos_models.py), [extents](../test_filegnos_extents.py) |
 | Metadata classification, Python symbols, manifests, and file headers | [semantic.py](../filegnos/semantic.py) | [Extraction](../test_filegnos_semantic.py), [formats](../test_filegnos_formats.py) |
 | Commands, terminal browser, polling, JSON-RPC, and Unix sockets | [cli.py](../filegnos/cli.py), [ipc.py](../filegnos/ipc.py) | [Protocol and transport](../test_filegnos_ipc.py) |
 | Test discovery and capability reports | [check_filegnos.py](../tools/check_filegnos.py), [CI workflow](../.github/workflows/tests.yml) | [Reporting](../test_filegnos_validation.py) |
@@ -57,6 +58,10 @@ fixtures out of version control.
   identity check leaves the file in the persistent `stale` state until a
   scan observes that path again. Use `enrich --retry` for `skipped` and
   `error` only.
+- **Model verification.** Keep full reads opt-in. Verification works on
+  a snapshot of recognized files and checks identities again before saving
+  observations. Keep the write transaction short. The content digest can
+  survive an unchanged scan, while shared extents need fresh observation.
 - **Evidence.** Keep project membership separate from file type. A header
   can identify a container format without proving that the weights are
   complete or that a given runtime can load them. Python imports and

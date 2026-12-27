@@ -66,6 +66,7 @@ uses [setuptools](pyproject.toml). Running from a checkout requires no install.
 | Where are the largest branches, counting hard links once? | `python -m filegnos tree . --metric logical-unique` |
 | How many allocated bytes did the filesystem report? | `python -m filegnos usage . --metric allocated-unique` |
 | Which paths have evidence of a recognized model format? | `python -m filegnos find --category model` |
+| Which models are installed, cached, or partly downloaded? | `python -m filegnos models` |
 | How do I navigate the saved directory tree? | `python -m filegnos browse .` |
 
 Queries read the saved inventory. After editing `filegnos/core.py`, run
@@ -78,6 +79,12 @@ A scan inside a registered root refreshes a view of that root. Scanning
 a parent directory consolidates the smaller roots. Configure exclusions
 on the owning root. If analysis marks a file `stale`, rescan its path
 before retrying.
+
+For [model verification](docs/guide.md#verify-and-compare-models), run
+`python -m filegnos models --verify` after enrichment. This checks tensor
+ranges and records filesystem sharing where available. To compare potential
+duplicates, use `python -m filegnos models --compare`. This can read hundreds
+of gigabytes. Subsequent `models` queries use the saved results.
 
 ## Use Filegnos from a local client
 

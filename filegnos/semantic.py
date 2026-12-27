@@ -19,10 +19,11 @@ import struct
 import tokenize
 import tomllib
 
-from .ai import is_manifest, parse_manifest
+from .ai import MAX_CONFIG_BYTES, is_manifest, parse_manifest
+from .tensor_layout import read_layout
 
 
-VERSION = 2
+VERSION = 3
 MAX_ITEMS = 512
 MAX_PARSE_BYTES = 1024 * 1024
 _SOURCE = {
@@ -327,13 +328,15 @@ def _gguf_header(reader, prefix, result):
         raise ValueError("unsupported_gguf_value_type")
 
     fields = {"general.architecture": "architecture", "general.file_type": "quantization_code",
-              "general.name": "model_name"}
+              "general.name": "model_name", "general.basename": "basename",
+              "general.finetune": "finetune", "general.size_label": "size_label"}
     for _ in range(metadata_count):
         key = string()
         if len(key) > 512:
             raise ValueError("oversized_gguf_key")
         item = value(key, reader.number("I"))
-        if key in fields and (type(item) is int or isinstance(item, str) and len(item) <= 256):
+        if key in fields and (type(item) is int if key == "general.file_type" else
+                              isinstance(item, str) and 0 < len(item) <= 256):
             metadata[fields[key]] = item
         metadata["metadata_parsed"] += 1
 
@@ -342,10 +345,11 @@ def _safetensors(reader, size, result, prefix=None):
     length = reader.number("Q") if prefix is None else struct.unpack("<Q", prefix)[0]
     if length < 2 or length > size - 8:
         raise ValueError("invalid_safetensors_header_length")
-    header = json.loads(reader.exact(length))
+    data = reader.exact(length)
+    header = json.loads(data)
     if not isinstance(header, dict):
         raise ValueError("invalid_safetensors_header")
-    tensors = 0
+    tensors, incomplete = 0, False
     for name, entry in header.items():
         if name == "__metadata__":
             if not isinstance(entry, dict) or not all(isinstance(k, str) and isinstance(v, str)
@@ -357,16 +361,27 @@ def _safetensors(reader, size, result, prefix=None):
         offsets, shape = entry.get("data_offsets"), entry.get("shape")
         if (not isinstance(offsets, list) or len(offsets) != 2 or
                 not all(type(v) is int for v in offsets) or
-                not 0 <= offsets[0] <= offsets[1] <= size - 8 - length or
+                not 0 <= offsets[0] <= offsets[1] or
                 not isinstance(shape, list) or not all(type(v) is int and v >= 0 for v in shape) or
                 not isinstance(entry.get("dtype"), str)):
             raise ValueError("invalid_tensor_descriptor")
         tensors += 1
+        incomplete |= offsets[1] > size - 8 - length
+    if incomplete:
+        # A bad descriptor can also point past EOF. Check shapes, dtypes,
+        # alignment and gaps before accepting the header as a partial model.
+        stream = io.BytesIO(struct.pack("<Q", length) + data)
+        layout, _ = read_layout(stream, "safetensors", size)
+        if layout["layout_status"] != "incomplete":
+            raise ValueError("invalid_tensor_descriptor")
     result.update(_label("model", "safetensors", .9, ["header:safetensors_json",
                         "format:tensors_not_necessarily_language_model"]))
     result["metadata"].update(tensor_count=tensors, validation="header_only", tensors_read=False,
-                              parser="safetensors", parser_status="complete", download_status="unknown",
+                              parser="safetensors", parser_status="complete",
+                              download_status="incomplete" if incomplete else "unknown",
                               role="weights_candidate" if tensors else "metadata_only")
+    if incomplete:
+        result["evidence"].append("header:tensor_data_past_eof")
     # Deliberately do not infer MLX from tensor format or quantization.
 
 
@@ -391,7 +406,7 @@ def _pth(reader, prefix, size, result):
         result["metadata"]["role"] = "python_path_configuration"
 
 
-def enrich_file(path: str, max_bytes: int = 262144, *, safetensors_alias=None) -> dict:
+def enrich_file(path: str, max_bytes: int = 262144, *, safetensors_alias=None, ollama_config=False) -> dict:
     """Extract bounded metadata. Return errors as evidence without storing bodies.
 
     Reads refuse link/reparse components and check the opened file's identity and
@@ -431,8 +446,12 @@ def enrich_file(path: str, max_bytes: int = 262144, *, safetensors_alias=None) -
         mime, _ = _MIME.guess_type(name)
         if mime:
             result["metadata"]["mime_hint"] = mime
-        if suffix == ".safetensors":
+        if suffix == ".safetensors" or name.endswith((".safetensors.partial", ".safetensors.part",
+                                                       ".safetensors.incomplete")):
             _safetensors(reader, opened.st_size, result)
+            if suffix != ".safetensors":
+                result["metadata"]["download_status"] = "incomplete"
+                result["evidence"].append("filename:partial_download")
         elif (suffix in {".py", ".pyi"} or name in {"pyproject.toml", "package.json", "config.json"}
               or is_manifest(item)):
             if opened.st_size > max_bytes:
@@ -470,6 +489,15 @@ def enrich_file(path: str, max_bytes: int = 262144, *, safetensors_alias=None) -
                 result.update(_label("program_candidate", "script", .8, ["magic:shebang"]))
             elif alias:
                 _safetensors(reader, opened.st_size, result, prefix)
+            elif ollama_config and opened.st_size <= MAX_CONFIG_BYTES:
+                # Only expected config blobs are eligible, never arbitrary
+                # extensionless JSON, prompts or other manifest layers.
+                data = json.loads(prefix + reader.exact(opened.st_size - len(prefix)))
+                if not isinstance(data, dict):
+                    raise ValueError("invalid_ollama_config")
+                result["metadata"].update(parser="ollama-config", **{
+                    key: data[key] for key in ("model_family", "model_type", "file_type")
+                    if isinstance(data.get(key), str) and 0 < len(data[key]) <= 128})
             elif suffix == ".onnx":
                 result["metadata"]["test_context"] = _test_context(item)
                 result.update(quick_classify(str(item), "file", opened.st_mode, opened.st_size))

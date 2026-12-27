@@ -375,6 +375,66 @@ After an upgrade, rescan each root to rebuild alias information, then run
 `enrich` for pending candidates. A targeted refresh of an intermediate
 link also updates alias relationships in that root.
 
+### Verify and compare models
+
+Run these commands after scanning and enriching all stores and download
+directories of interest. A plain `models` query lists recognized containers
+from the checkpoint. An optional indexed path restricts **both** the report
+and the comparison to that file or subtree. Omit it to compare across roots.
+
+```sh
+python -m filegnos models
+python -m filegnos models /path/to/models --verify
+python -m filegnos models --compare
+```
+
+**Read the inventory.** Each entry in `files` separates `architecture`,
+`model_name`, `variant`, `quantization`, and registry `tags`. Header values
+take precedence over compatible hints from small Ollama configuration
+blobs. A filename or an unambiguous Hugging Face snapshot can supply a
+missing name. Check `evidence` before relying on a label.
+
+An indexed Ollama manifest must reference the exact layer path to establish
+`source=installed`. A copy with the same digest elsewhere keeps its own
+source. Filegnos uses path hints for `download`, `working_copy`, and `cache`,
+with `local` as the fallback. Inspect the layer `role` separately. Projectors,
+adapters and vocabularies do not count as installed weights. A blob may
+have multiple tags. Hard links share one entry and appear in `hard_links`.
+
+Use `summary.by_architecture` to compare all logical bytes with
+`installed_weight_bytes`. One architecture can span multiple models,
+variants and copies. The installed tally excludes known incomplete or
+invalid weights. Until verified, a referenced file can still be truncated.
+These counts concern recognized files and do not establish runtime readiness.
+
+**Check completeness.** `--verify` refreshes storage evidence and parses up
+to 32 MiB of header data per recognized file, separately from the enrichment
+budget. It validates GGUF v2/v3 and Safetensors descriptors, including
+type, shape, alignment and the last byte of every tensor. `layout.layout_status`
+is `checked`, `incomplete`, `invalid`, or `unsupported`. Consult `reason`,
+`expected_min_bytes`, and `tensors_out_of_bounds` to diagnose truncated
+files. A download marker is separate evidence. A checked layout can still
+contain corrupt values or have an incomplete filename marker.
+
+**Compare contents.** `--compare` includes verification. It streams distinct
+files with matching sizes or matching tensor schemas, using at most two
+readers. The first comparison can be expensive. Check `verification.hashed_bytes`
+and `hashes_reused` for the work done on this invocation. Filegnos caches
+digests until a scan detects a changed fingerprint or the extractor changes.
+If a file changes during comparison, rescan it and rerun enrichment.
+A concurrent index update takes precedence over the comparison.
+
+| Result | Evidence |
+| --- | --- |
+| `binary_duplicates` | Identical whole-file SHA-256 across distinct files. `logical_extra_bytes` counts all but one file in a group. |
+| `equivalent_weights` | Different container hashes but matching named tensors, including type, shape, length and each payload's SHA-256. Tensor order, padding and header differences have no effect. Tokenizers or other metadata can still affect behavior. |
+| `shared_extents` | Matching fully shared Btrfs extent maps observed in one pass on the same filesystem. A Linux FIEMAP query can also report partial sharing in `storage.shared_bytes`. Missing evidence stays unknown. |
+
+Storage sharing can change independently of file contents. Use `--verify`
+to refresh it. The same file can appear in more than one group. Snapshots,
+compression, additional links and other owners affect the result of deleting
+a file. Filegnos leaves `reclaimable_bytes` unknown and never deletes copies.
+
 ## Disk usage
 
 Use `tree` for one level, `browse` for interactive navigation, and `usage`

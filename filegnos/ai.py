@@ -12,6 +12,7 @@ from .paths import within
 
 
 MAX_ALIAS_HOPS = 40
+MAX_CONFIG_BYTES = 64 * 1024
 
 
 def initialize(db):
@@ -53,7 +54,7 @@ def parse_manifest(path: Path, data: bytes, result: dict, max_items: int):
         role = "config" if i < len(config) else "layer"
         if role == "layer" and isinstance(media_type, str):
             match = re.fullmatch(r"application/vnd\.ollama\.image\.([a-z0-9_-]{1,64})", media_type)
-            if match:
+            if match and match[1] != "config":
                 role = match[1]
         # Only a validated digest contributes to the filename, never an
         # arbitrary tag, URL or path read from the manifest.
@@ -157,13 +158,29 @@ def alias_state(chain, target, root):
     return identities
 
 
+def queue_config(db, root, edge):
+    """A later manifest can identify a blob previously checked only for magic bytes."""
+    if edge["relation"] == "ollama_blob" and edge["evidence"]["role"] == "config":
+        db.execute("""UPDATE nodes SET semantic_status='pending'
+                      WHERE path=? AND root=? AND kind='file' AND size<=?
+                      AND semantic_status='ready' AND category='file'
+                      AND json_extract(details,'$.metadata.parser') IS NULL""",
+                   (edge["evidence"]["blob_path"], root, MAX_CONFIG_BYTES))
+
+
 def pending_batches(db, limit):
     """Let newly read manifests affect the same batch, keeping explicit interest first."""
     def select():
         return db.execute("""
             SELECT n.*, (SELECT json_array(source, json_extract(evidence, '$.via')) FROM edges
                          WHERE relation='safetensors_alias' AND target=n.path
-                         ORDER BY source LIMIT 1) AS safetensors_chain
+                         ORDER BY source LIMIT 1) AS safetensors_chain,
+                -- Drop column affinity with unary + so SQLite can use the
+                -- ollama_target expression index before looking up the manifest.
+                EXISTS (SELECT 1 FROM edges e CROSS JOIN nodes m ON m.path=e.source
+                        WHERE e.relation='ollama_blob' AND json_extract(e.evidence,'$.blob_path')=+n.path
+                        AND json_extract(e.evidence,'$.role')='config' AND m.root=n.root
+                        AND m.semantic_status='ready') AS ollama_config
             FROM nodes n WHERE kind='file' AND semantic_status='pending'
             ORDER BY interest_ns DESC,
               CASE WHEN instr(path, ?) THEN 0
@@ -178,7 +195,7 @@ def pending_batches(db, limit):
 
     rows = select()
     manifests = [row for row in rows if "manifests" in row["path"] and is_manifest(Path(row["path"]))]
-    if manifests and len(manifests) < len(rows):
+    if manifests and len(manifests) < limit:
         del rows
         yield manifests
         # All attempted manifests, including stale ones, have left pending.
