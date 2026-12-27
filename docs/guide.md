@@ -145,11 +145,17 @@ senza escludere file dall'inventario.
 
 ### Depositi e formati IA
 
-Dopo l'aggiornamento dell'estrattore i file tornano in coda. Ripetere
-`scan` su ciascuna radice esistente per acquisire gli alias Safetensors.
-Un symlink `.safetensors` può suggerire il parser per un file regolare
-senza estensione indicizzato nella stessa radice. Filegnos controlla
-l'alias e l'identità del file, poi apre direttamente il percorso regolare.
+Su un indice esistente, ripetere `scan` per ricostruire gli alias
+Safetensors e `enrich` per analizzare i nuovi candidati. Anche un refresh
+mirato del collegamento intermedio aggiorna le relazioni della radice.
+La sola correzione degli alias riutilizza le analisi già valide.
+
+Un symlink `.safetensors` può indicare un file regolare senza estensione
+attraverso una catena di massimo 40 symlink. Ogni passaggio deve essere
+indicizzato nella stessa radice. Filegnos scarta cicli, percorsi esclusi,
+destinazioni mancanti e percorsi che attraversano directory collegate.
+Controlla la catena prima e dopo la lettura e apre soltanto il file
+regolare finale. Il riconoscimento del formato richiede un header valido.
 
 Per un manifest Ollama in `STORE/manifests/REGISTRO/NAMESPACE/MODELLO/TAG`,
 `relations` espone il digest dichiarato, il ruolo del livello e il file

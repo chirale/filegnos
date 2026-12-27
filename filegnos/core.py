@@ -173,8 +173,6 @@ class Index:
         self.db.execute("INSERT INTO nodes (" + ",".join(columns) + ") VALUES ("
                         + ",".join("?" for _ in columns) + ") ON CONFLICT(path) DO UPDATE SET "
                         + ",".join(f"{c}=excluded.{c}" for c in columns[1:]), values)
-        if kind == "symlink" and path.lower().endswith(".safetensors"):
-            ai.observe_link(self.db, path, root, info)
         return "added" if old is None else "changed" if changed else "unchanged"
 
     def _totals(self, root):
@@ -295,6 +293,7 @@ class Index:
                         counters["errors"].append({"path": path, "error": str(exc)})
                 for missing in old_children.keys() - seen:
                     counters["deleted"] += self._remove_tree(missing)
+            ai.refresh_aliases(self.db, root)
             self._totals(root)
             final_count = self.db.execute("SELECT COUNT(*) FROM nodes WHERE root=?", (root,)).fetchone()[0]
             counters["deleted"] = previous_count + counters["added"] - final_count
@@ -323,11 +322,13 @@ class Index:
                     int(row["ino"]), row["mode"], row["nlink"])
         result = None
         try:
-            alias = row["safetensors_alias"]
-            if alias and (not within(alias, row["root"]) or not within(row["path"], row["root"])
-                          or not self._no_link_ancestors(os.path.dirname(alias), row["root"])
-                          or not ai.matches_alias(alias, row["path"])):
-                return None, 0
+            alias = None
+            if row["safetensors_chain"]:
+                alias, via = json.loads(row["safetensors_chain"])
+                chain = [alias, *(via or [])]
+                links = ai.alias_state(chain, row["path"], row["root"])
+                if not links:
+                    return None, 0
             before = os.lstat(row["path"])
             if fingerprint(before) != expected or linked(before):
                 return None, 0
@@ -335,7 +336,7 @@ class Index:
             # check here made metadata I/O dominate bounded content analysis.
             result = enrich_file(row["path"], max_bytes=max_bytes, safetensors_alias=alias)
             if (fingerprint(os.lstat(row["path"])) != expected
-                    or alias and not ai.matches_alias(alias, row["path"])):
+                    or alias and ai.alias_state(chain, row["path"], row["root"]) != links):
                 return None, result.get("bytes_read", 0)
         except OSError:
             return None, result.get("bytes_read", 0) if result else 0

@@ -1,5 +1,9 @@
 # Filegnos su Linux — seconda prova del 27 dicembre 2026
 
+La [terza prova con symlink concatenati](#terza-prova-con-symlink-concatenati)
+ha confermato il riconoscimento automatico di tutti i 40 contenitori attesi.
+Di seguito restano le misure precedenti alla correzione.
+
 Filegnos ha riconosciuto **38 contenitori per 261,29 GiB**, tre Safetensors
 in più rispetto ai 35 del [rapporto iniziale](prova-linux-spazio-e-ia.md).
 Sui file regolari i tre strumenti concordano al byte sul contributo degli
@@ -111,3 +115,54 @@ comprende il confronto integrale dei contenuti tramite hash.
 Tra i 336 candidati ONNX, 298 sono in directory di test. Dei 16 file
 `.pth` nelle directory dei pacchetti Python, 13 sono configurazioni e
 tre restano candidati checkpoint. Questi gruppi sono esclusi dai 38.
+
+## Terza prova con symlink concatenati
+
+Il 27 dicembre 2026, dopo la correzione degli alias nella copia di lavoro
+basata su `eb6ca96`, Filegnos ha riconosciuto **40 contenitori su 40**
+nel primo lotto di 985 file, con un limite di 1 MiB per file. La categoria
+`model` comprende 40 inode distinti per 280.940.290.568 byte logici
+(261,65 GiB). Tutti i 38 file della seconda prova coincidono per percorso,
+dimensione, device e inode.
+
+| Formato | Seconda prova | Terza prova | Con tensori dichiarati |
+| --- | ---: | ---: | ---: |
+| GGUF | 30 | 30 | 28 |
+| Safetensors | 8 | 10 | 10 |
+| **Totale** | **38** | **40** | **38** |
+
+Dei sei alias Safetensors, tre puntano direttamente al file e due passano
+per un secondo symlink. Il sesto ha una destinazione assente e non produce
+alcuna relazione. I due nuovi file coincidono con quelli classificati come
+`file` nel checkpoint precedente. Filegnos ha letto 45.400 byte di header
+su 379.610.456 byte di file e ha rilevato 396 tensori dichiarati, gli stessi
+del controllo esterno. Il conteggio proviene da `Index.search` e
+`Index.usage` senza integrazioni manuali.
+
+Due GGUF sono vocabolari senza tensori e un terzo ha un indicatore di
+download incompleto. Restano 37 candidati con tensori senza tale indicatore,
+incluso un proiettore Ollama. La prova verifica i formati e non certifica
+che i pesi siano completi o eseguibili. Per 27 GGUF l'analisi dei metadati
+è parziale. Nei due lotti Filegnos ha analizzato 24.382 file, letto
+14.839.150 byte e registrato 24.348 esiti `ready`, 27 `skipped` e 7 `error`.
+
+### Controllo della scansione
+
+Un nuovo indice ha censito 1.346.123 percorsi in 156,53 secondi, partendo
+da `/` come utente normale con le stesse sei esclusioni della seconda
+prova. Le 56 directory inaccessibili coincidono con quelle di ncdu.
+La tabella confronta i soli file regolari con l'export esteso di ncdu 2.9.2
+e le tre misure simultanee di GNU du 9.12 sullo stesso elenco di `find`.
+
+| Misura in byte | Filegnos | ncdu `-e` | GNU du |
+| --- | ---: | ---: | ---: |
+| Logici per percorso | 478 885 396 507 | 478 885 888 580 | 478 885 881 326 |
+| Logici per inode | 464 615 384 237 | 464 615 876 310 | 464 615 869 056 |
+| Allocati per inode | 466 758 471 680 | 466 758 983 680 | 466 758 975 488 |
+
+I tre strumenti concordano sui 14.270.012.270 byte logici attribuiti ai
+nomi aggiuntivi degli hard link. Rispetto all'export esteso, 1.161.686
+file coincidono per lunghezza e blocchi. Gli altri 15 file comuni hanno
+anche un timestamp diverso. Sei percorsi compaiono solo nell'export
+successivo di ncdu. Questi cambiamenti spiegano l'intero scarto logico
+di 492.073 byte per percorso.

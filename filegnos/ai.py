@@ -8,8 +8,15 @@ from pathlib import Path
 import re
 import stat
 
+from .paths import within
+
+
+MAX_ALIAS_HOPS = 40
+
 
 def initialize(db):
+    db.execute("""CREATE INDEX IF NOT EXISTS safetensors_links ON nodes(root, path)
+                  WHERE kind='symlink' AND lower(name) GLOB '*.safetensors'""")
     db.execute("""CREATE INDEX IF NOT EXISTS alias_target ON edges(target, source)
                   WHERE relation='safetensors_alias'""")
     db.execute("""CREATE INDEX IF NOT EXISTS ollama_target
@@ -77,36 +84,85 @@ def _link_target(path, info):
     return os.path.normcase(os.path.abspath(os.path.join(os.path.dirname(path), target)))
 
 
-def observe_link(db, path, root, info):
-    """Save an in-root name hint, without traversing the link or opening files."""
-    try:
-        target = _link_target(path, info)
-        if not target or os.path.commonpath((root, target)) != root or Path(target).suffix:
-            return
-    except (OSError, ValueError):
-        return
-    if db.execute("SELECT 1 FROM edges WHERE source=? AND relation='safetensors_alias' AND target=?",
-                  (path, target)).fetchone():
-        return
-    db.execute("INSERT INTO edges VALUES(?, 'safetensors_alias', ?, ?)",
-               (path, target, json.dumps("alias:extension:.safetensors")))
-    # An alias may be discovered in a later, targeted scan after the generic
-    # signature check of this same extensionless regular file already ran.
-    db.execute("""UPDATE nodes SET semantic_status='pending'
-                  WHERE path=? AND root=? AND kind='file' AND format IS NOT 'safetensors'""",
-               (target, root))
+def _link_info(path, root):
+    """Check directories from the top down before inspecting a link itself."""
+    if not within(path, root):
+        return None
+    for parent in reversed(Path(path).parents):
+        info = parent.lstat()
+        if not stat.S_ISDIR(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+            return None
+    info = os.lstat(path)
+    return info if stat.S_ISLNK(info.st_mode) else None
 
 
-def matches_alias(alias, target):
-    return _link_target(alias, os.lstat(alias)) == target
+def _resolve_alias(db, alias, root):
+    """Resolve only indexed links in this root. Never open a link or its referent."""
+    path, links = alias, []
+    while path and within(path, root) and path not in links:
+        node = db.execute("SELECT kind,dev,ino,mtime_ns,ctime_ns FROM nodes WHERE path=? AND root=?",
+                          (path, root)).fetchone()
+        if not node:
+            return None
+        if node["kind"] == "file":
+            return (path, links[1:]) if not Path(path).suffix else None
+        if node["kind"] != "symlink" or len(links) >= MAX_ALIAS_HOPS:
+            return None
+        info = _link_info(path, root)
+        if not info or (str(info.st_dev), str(info.st_ino), info.st_mtime_ns, info.st_ctime_ns) != tuple(node)[1:]:
+            return None
+        links.append(path)
+        path = _link_target(path, info)
+    return None
+
+
+def refresh_aliases(db, root):
+    """An intermediate can change in a different subtree from both endpoints."""
+    aliases = db.execute("""SELECT path FROM nodes WHERE root=? AND kind='symlink'
+                            AND lower(name) GLOB '*.safetensors'""", (root,))
+    for (alias,) in aliases:
+        try:
+            resolved = _resolve_alias(db, alias, root)
+        except (OSError, ValueError):
+            resolved = None
+        old = db.execute("SELECT target,evidence FROM edges WHERE source=? AND relation='safetensors_alias'",
+                         (alias,)).fetchone()
+        if resolved:
+            target, via = resolved
+            hint = "alias:extension:.safetensors"
+            evidence = json.dumps(dict(hint=hint, via=via) if via else hint)
+            if old and tuple(old) == (target, evidence):
+                continue
+        if old:
+            db.execute("DELETE FROM edges WHERE source=? AND relation='safetensors_alias'", (alias,))
+        if resolved:
+            db.execute("INSERT INTO edges VALUES(?, 'safetensors_alias', ?, ?)", (alias, target, evidence))
+            # The target may have already passed a generic signature check.
+            db.execute("""UPDATE nodes SET semantic_status='pending'
+                          WHERE path=? AND root=? AND kind='file' AND format IS NOT 'safetensors'""",
+                       (target, root))
+
+
+def alias_state(chain, target, root):
+    """Verify every recorded hop and return identities for a before/after comparison."""
+    if not within(target, root) or not 1 <= len(chain) <= MAX_ALIAS_HOPS:
+        return None
+    identities = []
+    for path, expected in zip(chain, chain[1:] + [target]):
+        info = _link_info(path, root)
+        if not info or _link_target(path, info) != expected:
+            return None
+        identities.append((info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns))
+    return identities
 
 
 def pending_batches(db, limit):
     """Let newly read manifests affect the same batch, keeping explicit interest first."""
     def select():
         return db.execute("""
-            SELECT n.*, (SELECT MIN(source) FROM edges
-                         WHERE relation='safetensors_alias' AND target=n.path) AS safetensors_alias
+            SELECT n.*, (SELECT json_array(source, json_extract(evidence, '$.via')) FROM edges
+                         WHERE relation='safetensors_alias' AND target=n.path
+                         ORDER BY source LIMIT 1) AS safetensors_chain
             FROM nodes n WHERE kind='file' AND semantic_status='pending'
             ORDER BY interest_ns DESC,
               CASE WHEN instr(path, ?) THEN 0

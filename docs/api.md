@@ -134,7 +134,13 @@ riguardano tutti i percorsi selezionati prima della paginazione.
 {"jsonrpc":"2.0","id":3,"method":"search","params":{"language":"python","dependency":false,"venv":false,"cache":false,"summary":true,"limit":5}}
 ```
 
-In `relations`, un arco `ollama_blob` espone il digest dichiarato in
+In `relations`, un arco `safetensors_alias` collega il nome `.safetensors`
+al file regolare finale in `target`. Se la catena contiene altri symlink,
+`evidence.via` elenca in ordine i percorsi intermedi. Per un collegamento
+diretto, `evidence` mantiene la stringa originale. La relazione suggerisce
+il parser da usare. Il risultato della verifica si legge con `get` sul file.
+
+Un arco `ollama_blob` espone il digest dichiarato in
 `target`, il ruolo in `evidence.role` e il file indicizzato in `file`
 oppure `null`. `status.ollama` riassume i riferimenti e i byte unici.
 `get` e `search` possono includere `engine_context` con evidenze
