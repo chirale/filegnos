@@ -1,6 +1,7 @@
 """Inference components are checkpoint context, never a compatibility test."""
 
 import json
+import os
 from pathlib import Path
 import struct
 import tempfile
@@ -9,6 +10,7 @@ from unittest.mock import patch
 
 from filegnos import Index
 from filegnos.core import canonical
+from filegnos.engine_catalog import identify, legacy_candidates
 
 
 class EngineTests(unittest.TestCase):
@@ -25,6 +27,113 @@ class EngineTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
         return path
+
+    def test_commands_use_exact_names_and_distinguish_application_roles(self):
+        names = {
+            "ds4-server": ("dwarfstar", "server"),
+            "ds4": ("dwarfstar", "cli"),
+            "ds4-agent": ("dwarfstar", "agent"),
+            "omlx-cli": ("omlx", "server"),
+            "oMLX.app/Contents/MacOS/oMLX": ("omlx", "gui"),
+            "omlx": ("omlx", "server"),
+            "unsloth": ("unsloth", "server"),
+            "opencode": ("opencode", "client"),
+            "splash": ("splash", "unclassified"),
+            "llama-server": ("llama.cpp", "server"),
+            "mlx_lm.server_v2": ("mlx_lm", "server"),
+            "mlx_lm.chat": ("mlx_lm", "cli"),
+        }
+        expected = {}
+        for name, identity in names.items():
+            path = self.write(name + (".exe" if os.name == "nt" else ""))
+            path.chmod(0o755)
+            expected[canonical(path)] = identity
+        extra = self.write("elsewhere/MLX_LM.Server.EXE")
+        expected[canonical(extra)] = ("mlx_lm", "server")
+        for name in ("ds4-server-old", "omlx.bak", "mlx_lm.other", "llama-server.exe.old"):
+            self.write(name).chmod(0o755)
+            self.assertIsNone(identify(name))
+        self.write("ollama/helper").chmod(0o755)
+        self.write("excluded/bin/ollama.exe")
+        if os.name != "nt":
+            (self.root / "vllm").symlink_to(self.root / "ds4")
+        self.index.scan(self.root, exclude=[self.root / "excluded"])
+
+        for enriched in (False, True):
+            if enriched:
+                self.index.enrich()
+            with patch("os.lstat", side_effect=AssertionError("query read the filesystem")):
+                rows = self.index.engines()
+                self.assertEqual([r["path"] for r in rows], sorted(expected))
+                self.assertEqual(self.index.engines(limit=3, offset=2), rows[2:5])
+                self.assertEqual(self.index.engines(offset=len(expected)), [])
+                self.assertEqual({r["path"] for r in self.index.search(category="inference_engine_candidate")},
+                                 {p for p, (_, role) in expected.items() if role in {"server", "cli"}})
+                for row in rows:
+                    node = self.index.get(row["path"])
+                    self.assertEqual((row["engine"], row["role"]), expected[row["path"]])
+                    self.assertEqual(node["engine_context"]["command_role"], row["role"])
+                    self.assertEqual(row["runtime_compatibility"], "unknown")
+                    self.assertNotIn("details", row)
+                    self.assertTrue(row["evidence"])
+                    for key in ("root", "kind", "mode", "size", "dev", "ino", "mtime_ns", "ctime_ns"):
+                        self.assertEqual(row[key], node[key])
+        for options in ({"limit": 0}, {"offset": -1}, {"limit": True}):
+            with self.assertRaises(ValueError):
+                self.index.engines(**options)
+
+    def test_legacy_search_adapter_keeps_roles_and_deduplicates_paths(self):
+        server = self.root / "ds4/unsloth"
+        client = self.root / "opencode"
+        other = self.root / "ds4/helper"
+        gui = self.root / "oMLX.app/Contents/MacOS/omlx"
+        llama = self.root / "llama-server"
+
+        def search(query, *, category):
+            candidates = {"inference_engine_candidate": [llama], "program": [server, other],
+                          "program_candidate": [client, gui]}
+            for path in candidates[category]:
+                if query in str(path):
+                    yield path, {"kind": "file", "path": str(path), "category": category}
+
+        rows = list(legacy_candidates(search))
+        self.assertEqual(len(rows), 4)
+        self.assertEqual({p: (n["engine"], n["role"]) for p, n in rows}, {
+            server: ("unsloth", "server"), client: ("opencode", "client"),
+            llama: ("llama.cpp", "server"), gui: ("omlx", "gui")})
+        self.assertTrue(all(n["runtime_compatibility"] == "unknown" for _, n in rows))
+
+    def test_legacy_programs_are_visible_before_and_after_catalog_upgrade(self):
+        server = self.write("ds4-server.exe")
+        generic = self.write("omlx-cli.exe")
+        stale_match = self.write("ollama.old")
+        source = self.write("unrelated.py", b"import json\n")
+        # Simulate the former stem-based classifier and a metadata-only addition.
+        with patch("filegnos.semantic.is_engine", side_effect=lambda p: Path(p).stem == "ollama"):
+            self.index.scan(self.root)
+            self.index.enrich()
+            generic.write_bytes(b"#!changed")
+            self.index.scan(self.root)
+        self.assertEqual(self.index.get(server)["category"], "program")
+        self.assertEqual(self.index.get(generic)["category"], "program_candidate")
+        self.assertEqual(self.index.get(stale_match)["category"], "inference_engine_candidate")
+        with self.index.db:
+            self.index.db.execute("DELETE FROM settings WHERE key='engine_catalog_version'")
+        before = self.index.status()
+        unrelated = self.index.get(source)
+        expected = sorted([canonical(server), canonical(generic)])
+        server.unlink()
+        with Index(self.index.path, read_only=True) as reader:
+            self.assertEqual([r["path"] for r in reader.engines()], expected)
+        with Index(self.index.path) as upgraded:
+            self.assertEqual([r["path"] for r in upgraded.engines()], expected)
+            self.assertEqual(upgraded.get(server)["category"], "inference_engine_candidate")
+            self.assertEqual(upgraded.get(server)["semantic_status"], "ready")
+            self.assertEqual(upgraded.get(generic)["quick"]["category"], "inference_engine_candidate")
+            self.assertEqual(upgraded.get(generic)["semantic_status"], "pending")
+            self.assertEqual(upgraded.get(stale_match)["category"], "program")
+            self.assertEqual(upgraded.get(source), unrelated)
+            self.assertEqual(upgraded.status(), before)
 
     def test_installations_and_libraries_remain_distinct_from_programs(self):
         ollama = self.write("usr/bin/ollama")

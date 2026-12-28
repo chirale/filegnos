@@ -20,6 +20,7 @@ import tokenize
 import tomllib
 
 from .ai import MAX_CONFIG_BYTES, is_manifest, parse_manifest
+from .engine_catalog import is_engine
 from .tensor_layout import read_layout
 
 
@@ -35,7 +36,6 @@ _SOURCE = {
 }
 _MODELS = {".gguf": "gguf", ".safetensors": "safetensors", ".onnx": "onnx",
            ".pt": "pytorch", ".pth": "pytorch", ".ckpt": "checkpoint"}
-_ENGINES = {"llama-server", "llama-cli", "ollama", "omlx", "vllm", "mlx_lm", "dwarfstar"}
 _MANIFESTS = {"pyproject.toml", "package.json", "cargo.toml", "go.mod", "pom.xml"}
 _MIME = mimetypes.MimeTypes(filenames=())
 _REQUIREMENT = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
@@ -88,7 +88,7 @@ def quick_classify(path: str, kind: str, mode: int, size: int,
     executable = bool(mode & 0o111) if os.name != "nt" else False
     if executable or suffix in {".exe", ".com", ".app", ".bat", ".cmd"}:
         evidence = ["mode:execute"] if executable else ["extension:" + suffix]
-        if item.stem.lower() in _ENGINES:
+        if is_engine(item):
             return _label("inference_engine_candidate", confidence=.7,
                           evidence=evidence + ["filename:known_engine_name"])
         return _label("program_candidate", suffix.lstrip(".") or None, .65, evidence)
@@ -105,6 +105,14 @@ def quick_classify(path: str, kind: str, mode: int, size: int,
         category = "file"
     return _label(category, suffix.lstrip(".") or None, .6 if suffix else .2,
                   ["extension:" + suffix] if suffix else [])
+
+
+def classify_program(path, result):
+    """Refine a binary or script observation without executing the program."""
+    if result.get("category") in {"program", "program_candidate"} and is_engine(path):
+        result["category"] = "inference_engine_candidate"
+        result["confidence"] = min(result["confidence"], .8)
+        result["evidence"].append("filename:known_engine_name:not_runtime_verified")
 
 
 def _linked(info):
@@ -506,10 +514,7 @@ def enrich_file(path: str, max_bytes: int = 262144, *, safetensors_alias=None, o
             raise ValueError("file_changed_during_read")
         if _linked(item.lstat()):
             raise ValueError("path_became_link")
-        if result.get("category") in {"program", "program_candidate"} and item.stem.lower() in _ENGINES:
-            result["category"] = "inference_engine_candidate"
-            result["confidence"] = min(result["confidence"], .8)
-            result["evidence"].append("filename:known_engine_name:not_runtime_verified")
+        classify_program(item, result)
     except _BudgetExceeded as exc:
         result.update(status="skipped")
         result["evidence"].append("limit:" + str(exc))

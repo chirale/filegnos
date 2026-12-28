@@ -186,7 +186,8 @@ class IndexServer:
                 "max_frame_bytes": MAX_FRAME, "max_page_items": MAX_PAGE,
                 "access_control": "directory ACL" if os.name == "nt" else "owner-only directory",
                 "metrics": list(METRICS),
-                "methods": ["capabilities", "status", "get", "children", "usage", "search", "relations", "context"]}
+                "methods": ["capabilities", "status", "get", "children", "usage", "search",
+                            "engines", "relations", "context"]}
 
     def _dispatch(self, method, params):
         if method in {"capabilities", "status"}:
@@ -195,6 +196,7 @@ class IndexServer:
             return self.capabilities() if method == "capabilities" else self.index.status()
         allowed = {"get": {"path"}, "children": {"path", "limit", "offset", "metric"},
                    "usage": {"path", "limit", "offset", "metric"},
+                   "engines": {"limit", "offset"},
                    "relations": {"path", "limit", "offset"},
                    "context": {"path", "max_bytes", "limit"},
                    "search": {"query", "category", "limit", "offset", "language", "repository",
@@ -218,6 +220,8 @@ class IndexServer:
         if limit == 0:
             raise RPCError(-32602, "limit must be an integer in 1..200")
         offset = _integer(params, "offset", 0, 1_000_000_000)
+        if method == "engines":
+            return self.index.engines(limit=limit, offset=offset)
         options = {}
         if method == "search":
             category = params.get("category")

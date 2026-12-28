@@ -1,23 +1,80 @@
 """Inference components linked by checkpoint evidence, without loading a runtime."""
 
+import json
 from pathlib import Path
 import re
 
+from .engine_catalog import FILENAMES, identify, is_engine, names_for
+from .semantic import classify_program, quick_classify
 from .tensor_layout import quantization_name
 
 
-_PROGRAMS = {"ollama": ("ollama",), "llama.cpp": ("llama-server", "llama-cli")}
+_NAME_PARAMS = ",".join("?" for _ in FILENAMES)
 _LIBRARY = re.compile(r"\.(?:so(?:\.\d+)*|dylib|dll|a|lib)$")
 _LLAMA_LIBRARY = re.compile(r"^(?:lib)?(?:ggml|llama)(?:[._-])")
 _MAX_REFS = 8
 _LAYER_ROLES = {"model": "weights", "projector": "projector", "adapter": "adapter"}
 
 
+def refresh_catalog(db):
+    """Update old filename rules from saved evidence without invalidating extractions."""
+    version = db.execute("SELECT value FROM settings WHERE key='engine_catalog_version'").fetchone()
+    if version and version[0] == "1":
+        return
+    db.execute("INSERT OR REPLACE INTO settings VALUES('engine_catalog_version','1')")
+    # Earlier versions matched Path.stem, so e.g. ollama.old could appear as
+    # a runtime. Other names were indexed as generic binaries or scripts.
+    rows = db.execute(f"""
+        SELECT path, mode, size, details FROM nodes WHERE kind='file' AND
+          (category='inference_engine_candidate' OR
+           (category IN ('program','program_candidate') AND lower(name) IN ({_NAME_PARAMS})))
+        """, FILENAMES).fetchall()
+    for row in rows:
+        path = row["path"]
+        quick = quick_classify(path, "file", row["mode"], row["size"])
+        details = json.loads(row["details"])
+        if details.get("category") == "inference_engine_candidate" and not is_engine(path):
+            binary = details.get("format") in {"elf", "pe"}
+            details.update(category="program" if binary else "program_candidate",
+                           confidence=.9 if binary else .8)
+            details["evidence"] = [s for s in details["evidence"]
+                                   if not s.startswith("filename:known_engine_name")]
+        classify_program(path, details)
+        effective = {**quick, **details}
+        db.execute("""UPDATE nodes SET quick=?, details=?, category=?, format=?,
+                      confidence=?, evidence=? WHERE path=?""",
+                   (json.dumps(quick), json.dumps(details), effective["category"],
+                    effective.get("format"), effective["confidence"],
+                    json.dumps(effective["evidence"]), path))
+
+
+def commands(db, limit, offset):
+    """Filter before paging, including generic program rows from older checkpoints."""
+    rows = db.execute(f"""
+        SELECT path, root, kind, dev, ino, mode, size, mtime_ns, ctime_ns, evidence
+        FROM nodes WHERE kind='file'
+          AND category IN ('inference_engine_candidate','program','program_candidate')
+          AND lower(name) IN ({_NAME_PARAMS})
+        ORDER BY path LIMIT ? OFFSET ?
+        """, (*FILENAMES, limit, offset))
+    result = []
+    for row in rows:
+        engine, role = identify(row["path"])
+        evidence = json.loads(row["evidence"])
+        if not any(s.startswith("filename:known_engine_name") for s in evidence):
+            evidence.append("filename:known_command_name")
+        if role == "gui":
+            evidence.append("path:app_bundle_launcher")
+        result.append(dict(row, engine=engine, role=role, evidence=evidence,
+                           runtime_compatibility="unknown"))
+    return result
+
+
 def _executables(db, root, prefix, engine):
     """Look up exact filenames only. A second installation may share the root."""
     paths = [str(directory / (name + suffix))
              for directory in (prefix, prefix / "bin")
-             for name in _PROGRAMS[engine] for suffix in ("", ".exe")]
+             for name in names_for(engine) for suffix in ("", ".exe")]
     placeholders = ",".join("?" for _ in paths)
     return [row[0] for row in db.execute(f"""
         SELECT path FROM nodes WHERE path IN ({placeholders}) AND root=?
@@ -227,14 +284,16 @@ def context(db, node):
             return store
     if _LIBRARY.search(path.name.lower()):
         return _library(db, node, path)
-    if node["category"] == "inference_engine_candidate":
-        name = path.stem.lower()
-        engine = "llama.cpp" if name in _PROGRAMS["llama.cpp"] else name
-        prefix = path.parent
-        if prefix.name.lower() == "bin" and str(prefix) != node["root"]:
-            prefix = prefix.parent
-        return _component(engine, "executable", ["filename:known_engine_name",
-                          "path:executable_directory"], prefix, [str(path)])
+    if node["category"] in {"inference_engine_candidate", "program", "program_candidate"}:
+        command = identify(path)
+        if command:
+            engine, role = command
+            prefix = path.parent
+            if prefix.name.lower() == "bin" and str(prefix) != node["root"]:
+                prefix = prefix.parent
+            name_hint = "filename:known_engine_name" if is_engine(path) else "filename:known_command_name"
+            return _component(engine, "executable", [name_hint, "path:executable_directory"],
+                              prefix, [str(path)], command_role=role)
     if node["details"].get("metadata", {}).get("role") == "weights_candidate":
         return _component(None, "weights_candidate", ["header:tensors"])
     return None

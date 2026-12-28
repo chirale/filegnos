@@ -67,6 +67,7 @@ uses [setuptools](pyproject.toml). Running from a checkout requires no install.
 | How many allocated bytes did the filesystem report? | `python -m filegnos usage . --metric allocated-unique` |
 | Which paths have evidence of a recognized model format? | `python -m filegnos find --category model` |
 | Which models are installed, cached, or partly downloaded? | `python -m filegnos models` |
+| Which inference engines and related commands appear in the index? | `python -m filegnos engines` |
 | How do I navigate the saved directory tree? | `python -m filegnos browse .` |
 
 Queries read the saved inventory. After editing `filegnos/core.py`, run

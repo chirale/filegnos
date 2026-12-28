@@ -11,7 +11,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
-from . import ai, code_context, usage
+from . import ai, code_context, engines, usage
 from .paths import canonical, resolve_exclusions, within
 from .semantic import MAX_PARSE_BYTES, VERSION, enrich_file, quick_classify
 from .state import prepare_database, state_directory, validate_database
@@ -68,6 +68,8 @@ class Index:
           CREATE INDEX IF NOT EXISTS node_parent ON nodes(parent);
           CREATE INDEX IF NOT EXISTS node_root ON nodes(root);
           CREATE INDEX IF NOT EXISTS node_category ON nodes(category);
+          CREATE INDEX IF NOT EXISTS node_program_names ON nodes(lower(name), path)
+            WHERE kind='file' AND category IN ('inference_engine_candidate','program','program_candidate');
           CREATE INDEX IF NOT EXISTS node_code_markers ON nodes(parent, path)
             WHERE kind='file' AND (category='manifest' OR lower(name)='pyvenv.cfg');
           CREATE INDEX IF NOT EXISTS node_pending ON nodes(semantic_status,kind);
@@ -101,6 +103,8 @@ class Index:
                                 "WHERE kind='file'")
                 self.db.execute("DELETE FROM edges WHERE relation!='safetensors_alias'")
                 self.db.execute("INSERT OR REPLACE INTO settings VALUES('extractor_version',?)", (str(VERSION),))
+
+            engines.refresh_catalog(self.db)
 
     def close(self):
         self.db.close()
@@ -485,6 +489,12 @@ class Index:
     def _page(limit, offset):
         if type(limit) is not int or not 1 <= limit <= 1000 or type(offset) is not int or offset < 0:
             raise ValueError("limit must be 1..1000 and offset nonnegative")
+
+    def engines(self, limit=100, offset=0):
+        """List indexed inference commands and related tools without querying the host."""
+        self._page(limit, offset)
+        with self._snapshot():
+            return engines.commands(self.db, limit, offset)
 
     def models(self, path=None):
         """Return model identity and saved comparisons without opening any weights."""

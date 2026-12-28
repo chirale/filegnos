@@ -1,5 +1,6 @@
 """Exercise the local wire protocol against actual Unix sockets."""
 
+import io
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stdout
 from unittest.mock import patch
 
 from filegnos.ipc import IndexServer, MAX_FRAME, request, unix_available, unix_socket, unix_connect
@@ -50,6 +51,36 @@ class ProtocolTests(unittest.TestCase):
                          [{"path": "weights", "category": "model"}])
         self.assertEqual(self.rpc("children", {"path": "root", "offset": 1})["result"], [])
 
+    def test_engines_cli_and_read_only_rpc_use_the_same_checkpoint(self):
+        from filegnos import Index, cli
+
+        caps = self.rpc("capabilities")["result"]
+        self.assertEqual(caps["api_version"], 1)
+        self.assertIn("engines", caps["methods"])
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp).resolve() / "index.sqlite"
+            root = db.parent / "tools"
+            root.mkdir()
+            for name in ("ds4-server.exe", "opencode.exe"):
+                (root / name).write_bytes(b"")
+            with Index(db) as writer:
+                writer.scan(root)
+            # A checkpoint query must still work when the original files disappear.
+            (root / "opencode.exe").unlink()
+            with Index(db, read_only=True) as reader:
+                self.server.index = reader
+                rows = self.rpc("engines")["result"]
+                self.assertEqual([(r["engine"], r["role"]) for r in rows],
+                                 [("dwarfstar", "server"), ("opencode", "client")])
+                self.assertTrue(all(r["runtime_compatibility"] == "unknown" for r in rows))
+                self.assertEqual(self.rpc("engines", {"limit": 1})["result"], rows[:1])
+                self.assertEqual(self.rpc("engines", {"offset": 2})["result"], [])
+                page = self.rpc("engines", {"limit": 1, "offset": 1})["result"]
+                self.assertEqual(page, rows[1:])
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(cli.main(["--db", str(db), "engines", "--limit", "1", "--offset", "1"]), 0)
+            self.assertEqual(json.loads(output.getvalue()), page)
+
     def test_invalid_requests(self):
         for raw, code in ((b"{broken}", -32700), (b"x" * (MAX_FRAME + 1), -32600),
                           (b"[]", -32600), (b'{"x": NaN}', -32700),
@@ -64,6 +95,10 @@ class ProtocolTests(unittest.TestCase):
             self.assertEqual(self.rpc("search", params)["error"]["code"], -32602)
         self.assertEqual(self.rpc("get", {})["error"]["code"], -32602)
         self.assertEqual(self.rpc("context", {"path": "root", "limit": 0})["error"]["code"], -32602)
+        for params in ({"limit": 0}, {"limit": 201}, {"offset": -1}, {"offset": 1_000_000_001},
+                       {"limit": True}, {"path": "."}, {"query": "ds4"}, {"scan": True}):
+            with self.subTest(params=params):
+                self.assertEqual(self.rpc("engines", params)["error"]["code"], -32602)
 
     def test_notifications(self):
         self.assertIsNone(self.server.handle(b'{"jsonrpc":"2.0","method":"status"}'))
@@ -220,12 +255,15 @@ class IPCTests(unittest.TestCase):
         source = Path(self.directory.name) / "project"
         source.mkdir()
         module = source / "example.py"
+        (source / "omlx-cli.exe").write_bytes(b"\x7fELF\x02\x01\x01\x00")
         module.write_text("import json\n\ndef parse(value):\n    return json.loads(value)\n", encoding="utf-8")
         with Index(Path(self.directory.name) / "index.sqlite") as index:
             index.scan(source)
             index.enrich(limit=10)
             self.server.index = index
             try:
+                engine, = self.rpc("engines")["result"]
+                self.assertEqual((engine["engine"], engine["role"]), ("omlx", "server"))
                 result = self.rpc("search", {"query": "example.py"})["result"]
                 self.assertEqual(len(result), 1)
                 node = self.rpc("get", {"path": str(module)})["result"]

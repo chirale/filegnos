@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "filegnos"
-version = "0.1.0"
+version = "0.2.0"
 description = "Persistent semantic filesystem index with incremental analysis, terminal navigation, and a local Unix socket API"
 readme = "README.md"
 requires-python = ">=3.11"

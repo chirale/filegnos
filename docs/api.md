@@ -89,6 +89,7 @@ start in different directories.
 | `children` | `path`, `metric`, `limit`, `offset` | Immediate children in descending order of `usage_bytes` |
 | `usage` | `path`, `metric`, `limit`, `offset` | Subtree totals with paginated branch, alias, and coverage details |
 | `search` | `query=""`, `category=null`, optional filters, `summary=false`, `limit`, `offset` | A list of nodes, or an object with `nodes` and `summary` |
+| `engines` | `limit`, `offset` | Indexed inference engine candidates and related commands in path order |
 | `relations` | `path`, `limit`, `offset` | Static relationships recorded for this path and the evidence for each |
 | `context` | `path`, `max_bytes=8192`, `limit=100` | A compact map with relative paths, available symbols and relationships, and coverage and truncation flags |
 
@@ -136,7 +137,34 @@ can also be partial.
   `null`. A path match does not verify the digest. The `ollama` field in
   the `status` result summarizes references and unique bytes.
 - A node from `get` or `search` can include `engine_context`. It records
-  clues about runtime components. Compatibility still requires verification.
+  clues about runtime components. For a recognized command, the context
+  keeps `role="executable"` and gives its function in `command_role`.
+  This matches the `role` field in the shorter `engines` response.
+
+### List engine candidates
+
+Check for `engines` in `capabilities.methods` before using this extension to
+API v1. Older servers can support `search` without supporting `engines`.
+
+```json
+{"jsonrpc":"2.0","id":6,"method":"engines","params":{"limit":20,"offset":0}}
+```
+
+The result is a list of indexed files across all roots. The Python equivalent
+is `Index.engines(limit=20, offset=0)`. Each row includes the following fields.
+
+- `engine`, `role`, and `evidence` describe the likely application and command.
+  Roles include `server`, `cli`, `gui`, `agent`, `client`, and `unclassified`.
+  A client such as OpenCode can appear alongside a server.
+- `path`, `root`, `kind`, `mode`, `dev`, `ino`, `size`, `mtime_ns`, and `ctime_ns` identify
+  the file as observed at the checkpoint. Multiple installations can yield
+  multiple rows for one engine.
+- `runtime_compatibility` is always `"unknown"`. The query does not walk
+  directories, run commands, or contact services. The consumer must check
+  the current file, permissions, and compatibility before use.
+
+Use `status` to check coverage. Follow the [pagination limits](#limits-and-pagination)
+and reduce `limit` on error `-32001` before retrying the same offset.
 
 ### Inspect model evidence
 
@@ -255,3 +283,22 @@ Unix domain sockets. The Winsock adapter for Python builds without
 
 The `request` command exits with status 1 for an RPC error, 2 for an argument
 or local I/O error, and 130 on a keyboard interrupt.
+
+### Optional Python helpers for local callers
+
+Use `Index.engines()` or the read-only `engines` RPC to list saved commands.
+When an older API v1 server omits this method from `capabilities.methods`,
+`filegnos.engine_catalog.legacy_candidates(search)` can adapt a client's
+paginated `search(query, category=...)` iterator of `(Path, node)` pairs.
+
+The separate `filegnos.engine_scan` module reads current filesystem metadata
+only when the caller invokes it directly. `command_directories(folders)`
+suggests directories by checking literal command paths. Use
+`installation_directories(home, path_entries)` to also check conventional
+locations and `omlx_locations(home)` for the expected macOS launchers.
+`scan_dwarfstar(root, detailed=True)` and `scan_dwarfstar_roots(roots)`
+look for DwarfStar commands
+within caller-selected directories. The default limits are six levels and
+50,000 entries shared across the supplied roots. Check `truncated` before
+assuming a single result is unique. These helpers never start commands,
+update the index or run in response to an RPC.

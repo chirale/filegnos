@@ -13,7 +13,8 @@ command-line use.
 - [Build an inventory](#build-an-inventory) and [refresh it](#refresh-the-inventory)
 - [Interpret classifications](#whats-in-the-index) and [analysis states](#enrichment-and-retries)
 - [Find project code](#source-code-and-projects) and [build a context map](#context-maps)
-- [Trace model files](#model-files-and-runtimes) and [measure disk usage](#disk-usage)
+- [Find inference engine candidates](#find-inference-engine-candidates) and [trace model files](#trace-model-files)
+- [Measure disk usage](#disk-usage)
 - [Connect a client](#local-api) and [interpret benchmark results](#historical-benchmark)
 
 ## Build an inventory
@@ -327,6 +328,29 @@ than increasing the byte limit. For totals across the indexed subtree, use `usag
   those costs separately from the index's own query time.
 
 ## Model files and runtimes
+
+### Find inference engine candidates
+
+After indexing the directories containing your tools, list recognized
+commands from all saved roots. These queries do not launch anything.
+
+```sh
+python -m filegnos engines --limit 20 --offset 0
+python -m filegnos find --category inference_engine_candidate --limit 20
+```
+
+`engines` returns one row per recognized path, including related programs.
+For example, `ds4-server`, `ds4`, and `ds4-agent` belong to DwarfStar and have
+the roles `server`, `cli`, and `agent`. OpenCode is a client. A command named
+`splash` remains unclassified. The category filter in `find` returns full
+nodes for engine candidates only.
+
+An application using the [engines API](api.md#list-engine-candidates) can
+choose among installations, recheck permissions and file identity, and
+verify that the selected server can load the requested model. An empty
+list can also mean the relevant directories have yet to be indexed.
+
+### Trace model files
 
 An extension can suggest a model format. A model store may instead use
 digest-based filenames with no extension. To trace a model in an Ollama
