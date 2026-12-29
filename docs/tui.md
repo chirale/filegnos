@@ -1,6 +1,6 @@
 # The Filegnos terminal atlas
 
-The optional terminal interface is a read-only client of the local Unix domain
+The optional terminal interface queries the local read-only Unix domain
 socket API. It combines an XTree-style directory browser, a disk area map and
 an offline encyclopedia. The blue desktop, function-key menu and monochrome
 gazette are original designs inspired by classic DOS utilities and strategy
@@ -11,12 +11,11 @@ game reference screens. No game assets or portraits were copied.
 ### One terminal on Linux and macOS
 
 Use Python 3.11 or later. In a fresh checkout, install the interface once
-and index a directory of your choice. Skip the scan for an existing index.
+and launch the atlas.
 
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install -e ".[tui]"
-.venv/bin/python -m filegnos scan ./filegnos
 ./filegnos.sh
 ```
 
@@ -37,7 +36,8 @@ including one serving a custom database. If the socket is missing or
 [safely identified as abandoned](api.md#socket-paths-and-permissions), it opens
 the default index with the same initialization and migrations as `serve`,
 then starts a local stream service with a read-only query connection.
-It never starts polling, enrichment or a scan. A new index starts empty.
+The launcher starts no polling, enrichment or scan automatically. A new
+index starts empty. Press **Ctrl+R** to [scan a directory](#scan-a-directory).
 After scanning in another terminal, press **F8** to reload the roots.
 **F10** or **Ctrl+Q** stops only a service started by this session. Other
 clients sharing it lose their connection when that session ends.
@@ -82,8 +82,8 @@ The default endpoint is `~/.filegnos/run/index.sock`. Both `--socket` and
 `--offline` disable automatic service startup in the shell launcher.
 `--socket` selects a client endpoint. The server CLI uses a fixed per-user
 endpoint. `--timeout` bounds each TUI request (default 30 seconds, maximum
-300). The standalone client never creates a database, starts a scan,
-changes permissions, executes an engine or opens an indexed file's contents.
+300). Browsing the saved inventory never runs an engine or reads indexed
+file contents.
 
 Use an 80×24 terminal or larger; 120×40 gives more room to the gazette and
 metadata. Unicode box-drawing and block characters produce the intended look.
@@ -91,6 +91,36 @@ Menus, fields, selectors and command bars use one terminal row at every size.
 Dropdown choices overlay the current view, with an inverse-color keyboard
 focus. The small layout narrows the portrait column; tables can scroll
 horizontally.
+
+## Scan a directory
+
+Press **Ctrl+R** or choose **Ctrl+R Scan** in the top menu. Edit the
+current directory in the dialog. With an empty index, the field starts
+with the launch path or the atlas's working directory. The atlas expands
+`~` and resolves relative paths against its own working directory.
+
+Both options start checked.
+
+- **Include subdirectories** walks the entire tree. Clear it to update
+  only immediate entries. Previously indexed subtrees under retained
+  directories remain available with partial coverage. Keep it checked
+  when combining existing roots or scanning below an unindexed parent.
+- **Semantic enrichment** analyzes up to 100 pending files across the
+  database, including other roots. Clear it for a metadata-only scan.
+
+Check **Destination index**, then press **Enter** in the path field or
+choose **Scan · Enter**. **Cancel · Esc** or **Esc** dismisses the dialog.
+The scan runs in the background and shows progress. Choose **Stop · Esc**
+or press **Esc** to stop. Stopping before the metadata commit rolls back
+the scan. Stopping during enrichment keeps the saved metadata. The atlas
+refreshes automatically. **F9** only reloads the saved view.
+
+The atlas uses a local writer for the connected service's database,
+including one selected with `--db`. Scanning requires the default private
+socket and a service that reports its database path. It is unavailable
+with `--socket`, while disconnected, or with an older service that omits
+the path. After starting offline, press **F8** to connect to a running
+default service.
 
 ## Connection and index checks
 
@@ -156,6 +186,7 @@ old service. A timeout alone is no reason to discard the index.
 | F7 | Service capabilities and checkpoint status |
 | F8 | Connect or reconnect |
 | F9 | Refresh the current view from the saved checkpoint |
+| Ctrl+R | Open the scan dialog |
 | F10 / Ctrl+Q | Quit |
 | Tab / Shift+Tab | Next or previous panel/control |
 | Enter | Open the selected directory, inspect a file, or read an article |
@@ -163,7 +194,7 @@ old service. A timeout alone is no reason to discard the index.
 | Enter / Up / Down on a selector | Open its choices; arrows move, Enter confirms, Escape cancels |
 | Backspace | Parent directory in Tree or Areas, previous source group list or previous Library location |
 | Left / Right | Scroll a wide table; select a category inside the area map |
-| Escape | Close help, accounting details or the inspector |
+| Escape | Close the current dialog or stop a running scan from the main screen |
 
 All main actions also have buttons. Root and metric selectors are shared by
 the directory and area views. Tree branches load on demand, with explicit

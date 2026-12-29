@@ -13,8 +13,8 @@ need different access. Processes running under the same account share access.
 
 ## Start the server
 
-The optional [terminal atlas](tui.md) is a complete example of a separate
-read-only socket client. Its reusable `filegnos_client.Client` package has no
+The optional [terminal atlas](tui.md) queries the read-only socket API.
+Its reusable `filegnos_client.Client` package has no
 server imports or third-party dependencies and returns decoded RPC results
 with typed transport, protocol and remote exceptions.
 
@@ -36,6 +36,12 @@ commands use `~/.filegnos/run/index.sock` regardless of the database or working
 directory. Only one server can own this path at a time. Stop it before
 serving a different database. The standalone client defaults to the same
 endpoint and also accepts `Client(socket_path=...)` for a custom service.
+
+`capabilities.database` gives the absolute path of the database selected
+by the server. For [user-confirmed scans](tui.md#scan-a-directory), the
+atlas opens that database locally through a separate writer. The socket
+API has no scan method. The atlas disables scanning for custom endpoints
+and older API v1 servers that omit this field.
 
 In a second terminal in the same directory, ask the server which transports,
 methods, metrics, and limits it supports. These examples use POSIX shell quoting.
@@ -96,7 +102,7 @@ start in different directories.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `capabilities` | None | API version, endpoints, active transports, limits, metrics, and method names |
+| `capabilities` | None | API version, database path, endpoints, active transports, limits, metrics, and method names |
 | `status` | None | Root checkpoints, coverage errors, node counts, analysis states, and storage totals |
 | `get` | `path` | Metadata, classification evidence, and extracted details, or `null` for an unindexed path |
 | `children` | `path`, `metric`, `limit`, `offset` | Immediate children in descending order of `usage_bytes` |

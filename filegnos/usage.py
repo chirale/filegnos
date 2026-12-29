@@ -11,13 +11,23 @@ def _prefix(path):
     return path if path.endswith(os.sep) else path + os.sep
 
 
-def coverage(path, errors):
+def coverage(path, errors, kind, generation):
     """Include gaps within this branch and unreadable ancestors of saved rows."""
     prefix = _prefix(path)
-    gaps = [e for e in errors if e["path"] == path or e["path"].startswith(prefix)
-            or path.startswith(_prefix(e["path"]))]
+    gaps = []
+    for gap in errors:
+        if gap["path"] == path or gap["path"].startswith(prefix):
+            gaps.append(gap)
+        elif path.startswith(_prefix(gap["path"])):
+            # A shallow pass observed direct files. Later scans can also
+            # refresh individual branches below the still-partial parent.
+            if gap.get("shallow") and (generation > gap["generation"] or
+                                       generation == gap["generation"] and kind != "directory"):
+                continue
+            gaps.append(gap)
     return dict(coverage_complete=not gaps, gap_count=len(gaps),
-                inaccessible=any(e["path"] == path or path.startswith(_prefix(e["path"]))
+                inaccessible=any(not e.get("shallow") and
+                                 (e["path"] == path or path.startswith(_prefix(e["path"])))
                                  for e in gaps)), gaps
 
 
@@ -40,8 +50,8 @@ def _owner(row):
     return priority, row["path"]
 
 
-def _branch(path):
-    return dict(path=path, bytes=0, shared_bytes=0, counted_files=0,
+def _branch(path, kind, generation):
+    return dict(path=path, kind=kind, generation=generation, bytes=0, shared_bytes=0, counted_files=0,
                 unknown_identities=0, unavailable_blocks=0, inconsistent_identities=0)
 
 
@@ -49,15 +59,15 @@ def aggregate(db, path, metric, limit=None, offset=0, *, children_only=False):
     """Group before pagination. Keep at most one inode group and the requested aliases."""
     if metric not in METRICS:
         raise ValueError(f"Unknown metric, choose from {', '.join(METRICS)}")
-    checkpoint = db.execute("""SELECT n.kind, r.generation, r.errors, r.stats
+    checkpoint = db.execute("""SELECT n.kind, n.generation AS observed, r.generation, r.errors, r.stats
         FROM nodes n JOIN roots r ON r.path=n.root WHERE n.path=?""", (path,)).fetchone()
     if checkpoint is None:
         raise ValueError("Path is not indexed")
     errors = json.loads(checkpoint["errors"])
-    scope, gaps = coverage(path, errors)
+    scope, gaps = coverage(path, errors, checkpoint["kind"], checkpoint["observed"])
     prefix = _prefix(path)
-    branches = {r[0]: _branch(r[0]) for r in db.execute(
-        "SELECT path FROM nodes WHERE parent=?", (path,))}
+    branches = {r[0]: _branch(*r) for r in db.execute(
+        "SELECT path,kind,generation FROM nodes WHERE parent=?", (path,))}
     categories, aliases = {}, []
     file_paths = unknown = missing = shared = alias_count = inconsistent = 0
     # A binary prefix range keeps LIKE wildcards in filenames literal. Avoid
@@ -122,7 +132,7 @@ def aggregate(db, path, metric, limit=None, offset=0, *, children_only=False):
     end = offset + limit if limit is not None else None
     page = ordered[offset:end]
     for branch in page:
-        branch.update(coverage(branch["path"], gaps)[0])
+        branch.update(coverage(branch["path"], gaps, branch.pop("kind"), branch.pop("generation"))[0])
     if children_only:
         return page
     sizes_known = not ((metric != "logical-paths" and (unknown or inconsistent)) or

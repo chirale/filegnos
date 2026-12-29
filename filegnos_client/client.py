@@ -170,6 +170,11 @@ class Client:
             raise ValueError("socket_path cannot contain NUL")
         self.timeout = float(timeout)
 
+    @property
+    def uses_default_socket(self) -> bool:
+        """Whether this client uses the private, per-user service endpoint."""
+        return self._default_path
+
     def call(self, method: str, **params: Any) -> Any:
         """Call an API method and return its result; raise ``ClientError`` on failure."""
         if not isinstance(method, str) or not method or "\0" in method:

@@ -247,6 +247,7 @@ class IndexServer:
     def capabilities(self):
         datagram = any(sock.type == socket.SOCK_DGRAM for sock in self.sockets)
         return {"api_version": 1, "jsonrpc": "2.0", "read_only": True,
+                "database": getattr(self.index, "path", None),
                 "transports": {"stream": self.started, "datagram": datagram},
                 "socket": str(self.path) if self.path is not None else None,
                 "datagram_socket": str(self.path) + ".dgram" if datagram else None,

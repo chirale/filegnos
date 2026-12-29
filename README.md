@@ -28,21 +28,25 @@ A disk usage report may need to count the underlying file only once.
 ## Open the terminal atlas on Linux or macOS
 
 With the TUI dependencies installed, run `./filegnos.sh` from the checkout.
-For a fresh checkout, use Python 3.11 or later and choose a directory to index.
+For a fresh checkout, use Python 3.11 or later.
 
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install -e ".[tui]"
-.venv/bin/python -m filegnos scan ./filegnos
 ./filegnos.sh
 ```
+
+Press **Ctrl+R** or choose **Ctrl+R Scan** in the top menu to
+[scan a directory](docs/tui.md#scan-a-directory). Enter a path such as
+`./filegnos` and press **Enter**. The atlas shows progress and refreshes
+automatically. Opening the atlas alone never starts a scan.
 
 If you prefer `uv` with Python 3.14, replace the first two commands with
 `uv venv --python 3.14 .venv` and `uv pip install --python .venv/bin/python -e ".[tui]"`.
 The same launcher works without activating the environment.
 
-Skip the scan if you already have an inventory. The launcher reuses a running
-service or starts one for this session. After a crash, both the launcher and
+The launcher reuses a running service or starts one for this session.
+After a crash, both the launcher and
 `serve` recover an abandoned private socket automatically. Leave the socket and
 lock file in place. **F10** or **Ctrl+Q** closes the atlas
 and stops only the service it started. Use `./filegnos.sh --offline` to read the
@@ -95,8 +99,9 @@ has a captioned illustration. Choose **Image credits & PNG generation** to see
 [attributions, rendering details and a larger view](docs/portrait-artwork.md).
 Use `--images unicode` to skip graphics detection. Native PNG display requires
 Python 3.12+ and a compatible terminal; Python 3.11 uses the Unicode rendition.
-The interface accesses the index exclusively through the socket API; its
-stdlib `filegnos_client` package can be reused by other clients.
+The atlas queries the read-only socket API through the reusable stdlib
+`filegnos_client` package. A confirmed scan writes locally to the connected
+service's database.
 
 ## Choose a query
 

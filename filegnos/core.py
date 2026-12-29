@@ -29,16 +29,30 @@ def fingerprint(info):
 class Index:
     """One SQLite database, many nonoverlapping roots. Queries never read contents."""
 
-    def __init__(self, db_path=None, *, read_only=False):
+    def __init__(self, db_path=None, *, read_only=False, existing=False):
         self.read_only = read_only
         self.path = canonical(state_directory() / "index.sqlite" if db_path is None else db_path)
         self.lock = threading.RLock()
-        if read_only:
-            # The writer initializes/migrates the database before serving.
+        if read_only or existing:
+            # The service has initialized the index. Neither a reader nor a
+            # user-triggered scan should create, repair or migrate its files.
             validate_database(Path(self.path))
-            uri = Path(self.path).as_uri() + "?mode=ro"
-            self.db = sqlite3.connect(uri, uri=True, isolation_level=None, check_same_thread=False)
+            mode = "ro" if read_only else "rw"
+            uri = Path(self.path).as_uri() + "?mode=" + mode
+            self.db = sqlite3.connect(uri, uri=True, isolation_level=None if read_only else "",
+                                      check_same_thread=False)
             self.db.row_factory = sqlite3.Row
+            if read_only:
+                return
+            try:
+                self.db.execute("PRAGMA foreign_keys=ON")
+                schema = self.db.execute("PRAGMA user_version").fetchone()[0]
+                version = self.db.execute("SELECT value FROM settings WHERE key='extractor_version'").fetchone()
+                if schema != 1 or not version or version[0] != str(VERSION):
+                    raise ValueError("Incompatible index. Restart the service with this version of Filegnos.")
+            except BaseException:
+                self.db.close()
+                raise
             return
         prepare_database(Path(self.path))
         self.db = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
@@ -166,7 +180,11 @@ class Index:
             int(old["ino"]), old["mode"], old["nlink"])
         size = info.st_size if kind == "file" else 0
         changed = old is None or old_fp != (size, *fingerprint(info)[1:]) or old["kind"] != kind
-        quick = quick_classify(path, kind, info.st_mode, size, children)
+        if children is None and old and old["kind"] == kind == "directory":
+            # A shallow observation cannot disprove a saved project marker.
+            quick = json.loads(old["quick"])
+        else:
+            quick = quick_classify(path, kind, info.st_mode, size, children)
         if changed:
             self.db.execute("DELETE FROM edges WHERE source=?", (path,))
         details = "{}" if changed else old["details"]
@@ -183,7 +201,7 @@ class Index:
         allocated = allocated * 512 if allocated is not None and kind == "file" else None
         values = (path, root, None if path == root else os.path.dirname(path),
                   os.path.basename(path) or path, kind, size, allocated,
-                  size if kind != "directory" else (old["tree_size"] if old else 0),
+                  old["tree_size"] if old and old["kind"] == kind == "directory" else size,
                   info.st_mtime_ns, info.st_ctime_ns, info.st_atime_ns, getattr(info, "st_birthtime_ns", 0),
                   str(info.st_dev), str(info.st_ino), info.st_mode, info.st_nlink,
                   effective["category"], effective.get("format"), effective["confidence"],
@@ -208,7 +226,7 @@ class Index:
                             "FROM nodes WHERE parent=?) WHERE path=? AND kind='directory'",
                             ((path, path) for path in paths))
 
-    def _scan_scope(self, path, requested, exclude, exclude_mount_types, counters):
+    def _scan_scope(self, path, requested, exclude, exclude_mount_types, counters, recursive):
         """Resolve a subtree view or adopt smaller checkpoints in this transaction."""
         roots = self.db.execute("SELECT * FROM roots").fetchall()
         previous = next((r for r in roots if within(path, r["path"])), None)
@@ -216,6 +234,8 @@ class Index:
             raise ValueError("A full checkpoint is required before targeted refresh")
         root = previous["path"] if previous else path
         adopted = [r for r in roots if r["path"] != root and within(r["path"], root)]
+        if adopted and not recursive:
+            raise ValueError("Include subdirectories to combine existing scan roots")
         if root != path:
             if ".filegnos" in Path(path).relative_to(root).parts:
                 raise ValueError("Cannot scan an index state directory")
@@ -234,8 +254,10 @@ class Index:
         if any(within(path, base) for base in blocked):
             raise ValueError(f"Subtree is excluded by the owning root: {root}")
         counters["exclusions"] = policy
-        if requested and any(policy[key] != saved.get(key, []) for key in policy):
+        if previous and any(policy[key] != saved.get(key, []) for key in policy):
             # A changed mount table or policy can affect unrelated subtrees.
+            if not recursive:
+                raise ValueError("Include subdirectories to refresh changed exclusions")
             requested = None
             counters["mode"] = "full"
         generation = 1 + max((r["generation"] for r in adopted),
@@ -248,11 +270,14 @@ class Index:
             self.db.execute("DELETE FROM roots WHERE path=?", (child["path"],))
         return root, previous, generation, requested, blocked, {r["path"] for r in adopted}
 
-    def scan(self, root, paths=None, *, exclude=None, exclude_mount_types=None):
+    def scan(self, root, paths=None, *, exclude=None, exclude_mount_types=None, recursive=True, progress=None):
         """Atomic refresh; unreadable subtrees retain their previous records.
 
         paths is a caller-supplied change set, not proof of journal completeness.
         Missing directories are reconciled via their closest surviving ancestor.
+        A shallow scan lists just one directory and retains saved descendants.
+        The optional progress callback receives snapshots of traversal counts.
+        Raising a cancellation exception from it rolls back the transaction.
         """
         root = canonical(root)
         started = time.perf_counter()
@@ -266,13 +291,24 @@ class Index:
             raise ValueError("Changed-path list must not be empty")
         if requested and any(not within(p, root) for p in requested):
             raise ValueError("Changed paths must be within the registered root")
+        if requested and not recursive:
+            raise ValueError("Changed paths require a recursive scan")
         counters = dict(added=0, changed=0, unchanged=0, deleted=0, enumerated=0,
                         directories=0, errors=[], backend="scandir", mode="targeted" if requested else "full")
+
+        def report():
+            progress({"directories": counters["directories"], "enumerated": counters["enumerated"]})
+
+        if progress is not None:
+            report()
         with self.lock, self.db:
             # Serialize CLI and background writers before reading root ownership.
             self.db.execute("BEGIN IMMEDIATE")
             root, previous, generation, requested, blocked, adopted_paths = self._scan_scope(
-                root, requested, exclude, exclude_mount_types, counters)
+                root, requested, exclude, exclude_mount_types, counters, recursive)
+            skipped = set()
+            if not recursive:
+                counters["mode"] = "shallow"
             if not requested:
                 previous_count = self.db.execute("SELECT COUNT(*) FROM nodes WHERE root=?", (root,)).fetchone()[0]
                 # Even if an ancestor is now unreadable, honor explicit exclusions.
@@ -291,6 +327,12 @@ class Index:
                         parent = os.path.dirname(parent)
                     if not self._no_link_ancestors(parent, root):
                         raise ValueError("Changed path traverses a link/reparse point")
+                    if not recursive:
+                        if not self.db.execute("SELECT 1 FROM nodes WHERE path=? AND kind='directory'",
+                                               (os.path.dirname(path),)).fetchone():
+                            raise ValueError("Scan the parent first or include subdirectories")
+                        starts.append(path)
+                        continue
                     # Attach a newly created chain to its first indexed ancestor.
                     while parent != root and not self.db.execute(
                             "SELECT 1 FROM nodes WHERE path=? AND kind='directory'", (parent,)).fetchone():
@@ -311,8 +353,10 @@ class Index:
             counted = set()
             while stack:
                 directory = stack.pop()
-                if requested:
+                if requested or not recursive:
                     visited.add(directory)
+                if progress is not None:
+                    report()
                 try:
                     if not self._no_link_ancestors(directory, root):
                         raise OSError("Directory became a link/reparse point")
@@ -320,7 +364,14 @@ class Index:
                     if not stat.S_ISDIR(info.st_mode):
                         raise OSError("Directory changed during enumeration")
                     with os.scandir(directory) as stream:
-                        entries = list(stream)
+                        if progress is None:
+                            entries = list(stream)
+                        else:
+                            entries = []
+                            for entry in stream:
+                                entries.append(entry)
+                                if len(entries) % 128 == 0:
+                                    report()
                 except OSError as exc:
                     if not requested and directory == root and not previous_count:
                         self._put(root, root, root_info, generation)
@@ -335,6 +386,8 @@ class Index:
                 seen = set()
                 old_children = dict(self.db.execute("SELECT path,kind FROM nodes WHERE parent=?", (directory,)))
                 for entry in entries:
+                    if progress is not None and counters["enumerated"] % 128 == 0:
+                        report()
                     path = canonical(entry.path)
                     if path in blocked or self._excluded(path):
                         continue
@@ -350,11 +403,14 @@ class Index:
                         counters["enumerated"] += 1
                         if is_directory:
                             # Insert before traversal so inaccessible directories are visible.
-                            if old_children.get(path) != "directory":
+                            if not recursive or old_children.get(path) != "directory":
                                 result = self._put(path, root, child_info, generation)
                                 counters[result] += 1
                                 counted.add(path)
-                            stack.append(path)
+                            if recursive:
+                                stack.append(path)
+                            else:
+                                skipped.add(path)
                         else:
                             # A directory replaced by a file loses its descendants,
                             # but the replacement itself is a change, not a deletion.
@@ -378,7 +434,7 @@ class Index:
                     self._remove_tree(path)  # No longer present, or explicitly excluded.
             ai.refresh_aliases(self.db, root)
             engines.prioritize_metadata(self.db, root)
-            if requested:
+            if requested or not recursive:
                 self._totals(root, visited)
             else:
                 self._totals(root)
@@ -387,12 +443,33 @@ class Index:
             counters.update(generation=generation, seconds=round(time.perf_counter() - started, 6),
                             root=root, content_reads=0)
             errors = counters["errors"]
-            if requested and previous and not previous["complete"]:
+            if not recursive:
+                counters["skipped_directories"] = len(skipped)
+                directory = starts[0]
+                if previous and not previous["complete"]:
+                    # Preserve gaps in untouched branches, including earlier
+                    # access failures below directories we did not enter.
+                    def unresolved(path):
+                        if path == directory:
+                            return False
+                        if not within(path, directory) or not counters["directories"]:
+                            return True
+                        child = os.path.relpath(path, directory).split(os.sep, 1)[0]
+                        return os.path.join(directory, child) in skipped
+
+                    errors = [e for e in json.loads(previous["errors"]) if unresolved(e["path"])] + errors
+                if skipped:
+                    # One gap per listing keeps status bounded on wide trees.
+                    errors = errors + [{"path": directory, "shallow": True, "generation": generation,
+                                        "error": "Subdirectories omitted by shallow scan"}]
+            elif requested and previous and not previous["complete"]:
                 errors = [e for e in json.loads(previous["errors"])
                           if not any(within(e["path"], start) for start in starts)] + errors
             complete = not errors
             self.db.execute("UPDATE roots SET generation=?,scanned_ns=?,complete=?,errors=?,stats=? WHERE path=?",
                             (generation, time.time_ns(), complete, json.dumps(errors), json.dumps(counters), root))
+            if progress is not None:
+                report()
         return counters
 
     def prioritize(self, path):
@@ -430,7 +507,7 @@ class Index:
             return None, result.get("bytes_read", 0) if result else 0
         return result, result.get("bytes_read", 0)
 
-    def enrich(self, limit=100, max_bytes=262144, retry=False):
+    def enrich(self, limit=100, max_bytes=262144, retry=False, *, progress=None):
         if type(limit) is not int or not 0 <= limit <= 100000:
             raise ValueError("limit must be between 0 and 100000")
         if type(max_bytes) is not int or not 64 <= max_bytes <= MAX_PARSE_BYTES:
@@ -449,6 +526,8 @@ class Index:
                             batch = rows[start:start + 32]
                             yield from zip(batch, pool.map(lambda row: self._extract(row, max_bytes), batch))
             for row, (result, bytes_read) in extracted():
+                if progress is not None:
+                    progress(stats["processed"] + stats["stale"])
                 stats["bytes_read"] += bytes_read
                 if result is None:
                     stats["stale"] += 1
@@ -482,6 +561,8 @@ class Index:
                     ai.queue_config(self.db, row["root"], edge)
                 stats["processed"] += 1
                 stats[state] += 1
+            if progress is not None:
+                progress(stats["processed"] + stats["stale"])
         return stats
 
     def _row(self, row):
@@ -544,7 +625,7 @@ class Index:
             if not result:
                 return None
             errors = self.db.execute("SELECT errors FROM roots WHERE path=?", (result["root"],)).fetchone()[0]
-            result.update(usage.coverage(result["path"], json.loads(errors))[0])
+            result.update(usage.coverage(result["path"], json.loads(errors), result["kind"], result["generation"])[0])
             return code_context.CodeContext(self.db).annotate(result)
 
     def usage(self, path, metric="logical-paths", *, limit=None, offset=0):
@@ -566,7 +647,7 @@ class Index:
                                                         (rows[0]["root"],)).fetchone()[0])
                     for row in rows:
                         row.update(metric=metric, usage_bytes=row["tree_size"],
-                                   **usage.coverage(row["path"], errors)[0])
+                                   **usage.coverage(row["path"], errors, row["kind"], row["generation"])[0])
                 return rows
             rows = []
             for branch in usage.aggregate(self.db, path, metric, limit, offset, children_only=True):

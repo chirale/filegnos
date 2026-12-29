@@ -3,6 +3,7 @@
 The optional Textual dependency is only required by this test module.
 """
 
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -22,8 +23,10 @@ except ImportError:
     textual = None
 else:
     from textual.geometry import Region
-    from textual.widgets import Button, ContentSwitcher, DataTable, Input, Markdown, Select, Static, TabbedContent, TabPane, Tree
+    from textual.widgets import (Button, Checkbox, ContentSwitcher, DataTable, Input, Markdown,
+                                 Select, Static, TabbedContent, TabPane, Tree)
     from filegnos_tui.app import AccountingScreen, FilegnosApp, Inspector
+    from filegnos_tui.scan_dialog import ScanDialog
     from filegnos_tui.treemap import DiskMap
 
 
@@ -656,6 +659,177 @@ class TerminalSocketTests(unittest.IsolatedAsyncioTestCase):
             await self.settle(app, pilot)
             self.assertEqual(app.current_path, self.path("src/nested"))
             self.assertEqual([row["name"] for row in app.rows["files"]], ["inner.py"])
+
+    async def test_ctrl_r_scans_an_edited_path_and_selects_the_new_root(self):
+        other = self.home / "other project"
+        source = other / "lib" / "example.py"
+        source.parent.mkdir(parents=True)
+        source.write_text("def example(): return 42\n", encoding="utf-8")
+        app = FilegnosApp(client=Client(timeout=2), start_path=self.path("src/nested"))
+        async with app.run_test(size=(120, 40)) as pilot:
+            await self.settle(app, pilot)
+            await pilot.press("ctrl+r")
+            dialog = app.screen
+            self.assertIsInstance(dialog, ScanDialog)
+            field = dialog.query_one("#scan-path", Input)
+            self.assertTrue(field.has_focus)
+            self.assertEqual(field.value, self.path("src/nested"))
+            self.assertEqual(self.content(dialog, "#scan-database"), self.reader.path)
+            self.assertTrue(dialog.query_one("#scan-recursive", Checkbox).value)
+            self.assertTrue(dialog.query_one("#scan-enrich", Checkbox).value)
+            field.value = str(other)
+            await pilot.press("enter")
+            await self.settle(app, pilot)
+            self.assertNotIsInstance(app.screen, ScanDialog)
+            self.assertEqual(app.current_path, os.path.normcase(str(other)))
+            self.assertEqual(app.query_one("#roots", Select).value, app.current_path)
+            self.assertEqual([row["name"] for row in app.rows["files"]], ["lib"])
+            self.assertEqual(self.reader.get(source)["details"]["symbols"][0]["name"], "example")
+            self.assertFalse((self.home / ".filegnos" / "index.sqlite").exists())
+            self.assertFalse({"scan", "enrich"} & {method for method, _ in self.server.calls})
+
+    async def test_scan_menu_validation_cancel_and_metadata_only_shallow_refresh(self):
+        direct = self.write("added.py", "import os\n")
+        nested = self.write("src/added.py", "import json\n")
+        app = FilegnosApp(client=Client(timeout=2))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.settle(app, pilot)
+            menu = app.query_one("#nav-scan", Button)
+            self.assertLessEqual(menu.region.right, 80)
+            painted = "".join(strip.text for strip in menu.render_lines(Region(0, 0, menu.size.width, 1)))
+            self.assertIn("Ctrl+R Scan", painted)
+            await pilot.click("#nav-scan")
+            dialog = app.screen
+            self.assertIsInstance(dialog, ScanDialog)
+            self.assertEqual(dialog.query_one("#scan-path", Input).value, self.path())
+            dialog.query_one("#scan-path", Input).value = str(direct)
+            await pilot.press("enter")
+            self.assertIs(app.screen, dialog)
+            self.assertTrue(self.content(dialog, "#scan-error"))
+            await pilot.press("escape")
+            await self.settle(app, pilot)
+            self.assertNotIsInstance(app.screen, ScanDialog)
+            self.assertIsNone(self.reader.get(direct))
+            await pilot.click("#nav-scan")
+            await pilot.click("#scan-recursive")
+            await pilot.click("#scan-enrich")
+            await pilot.click("#scan-start")
+            await self.settle(app, pilot)
+            self.assertIn("added.py", [row["name"] for row in app.rows["files"]])
+            self.assertEqual(self.reader.get(direct)["semantic_status"], "pending")
+            self.assertIsNone(self.reader.get(nested))
+            self.assertIsNotNone(self.reader.get(self.root / "src/outer.py"))
+
+    async def test_first_scan_from_an_empty_index(self):
+        empty = self.home / "empty.sqlite"
+        with Index(empty):
+            pass
+        with Index(empty, read_only=True) as reader, patch.object(self.server, "index", reader):
+            app = FilegnosApp(client=Client(timeout=2))
+            async with app.run_test(size=(80, 24)) as pilot:
+                await self.settle(app, pilot)
+                self.assertIsNone(app.current_path)
+                await pilot.press("ctrl+r")
+                await pilot.click("#scan-cancel")
+                await self.settle(app, pilot)
+                self.assertEqual(reader.status()["roots"], [])
+                await pilot.press("ctrl+r")
+                app.screen.query_one("#scan-path", Input).value = self.path()
+                await pilot.press("enter")
+                await self.settle(app, pilot)
+                self.assertEqual(app.current_path, self.path())
+                self.assertEqual(app.query_one("#roots", Select).value, self.path())
+                self.assertIn("README.md", [row["name"] for row in app.rows["files"]])
+
+    async def test_ctrl_r_is_unavailable_offline_and_with_an_explicit_socket(self):
+        for offline, socket in ((True, None), (False, self.server.path)):
+            with self.subTest(offline=offline, socket=socket):
+                app = FilegnosApp(client=Client(socket, timeout=2), offline=offline)
+                async with app.run_test(size=(80, 24)) as pilot:
+                    await self.settle(app, pilot)
+                    self.assertEqual(app.connected, not offline)
+                    await pilot.press("ctrl+r")
+                    await self.settle(app, pilot)
+                    self.assertNotIsInstance(app.screen, ScanDialog)
+                    self.assertFalse({"scan", "enrich"} & {method for method, _ in self.server.calls})
+
+    async def test_scan_is_responsive_and_escape_preserves_checkpoint(self):
+        started, release = threading.Event(), threading.Event()
+        original = Index._totals
+
+        def pause_before_commit(index, *args):
+            started.set()
+            if not release.wait(10):
+                raise TimeoutError("Scan was not released")
+            return original(index, *args)
+
+        previous = self.reader.status()
+        new_file = self.write("new.py", "import os\n")
+        app = FilegnosApp(client=Client(timeout=2))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.settle(app, pilot)
+            with patch.object(Index, "_totals", pause_before_commit):
+                try:
+                    await pilot.press("ctrl+r", "enter")
+                    self.assertTrue(await asyncio.to_thread(started.wait, 3))
+                    job = app.scan_job
+                    await pilot.press("f7", "ctrl+r")
+                    self.assertIs(app.scan_job, job)
+                    self.assertIs(app.screen, app.default_screen)
+                    self.assertEqual(app.query_one("#views", ContentSwitcher).current, "status")
+                    self.assertTrue(app.query_one("#scan-bar").display)
+                    self.assertIsNone(self.reader.get(new_file))
+                    await pilot.press("escape")
+                    self.assertTrue(job.stop.is_set())
+                finally:
+                    release.set()
+                await self.settle(app, pilot)
+            self.assertIsNone(app.scan_job)
+            self.assertFalse(app.query_one("#scan-bar").display)
+            self.assertEqual(self.reader.status(), previous)
+
+    async def test_stop_during_enrichment_keeps_saved_metadata_and_reloads_view(self):
+        started, release = threading.Event(), threading.Event()
+        original = Index._extract
+
+        def pause_during_extraction(index, *args):
+            started.set()
+            if not release.wait(10):
+                raise TimeoutError("Enrichment was not released")
+            return original(index, *args)
+
+        new_file = self.write("new.py", "import os\n")
+        app = FilegnosApp(client=Client(timeout=2))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.settle(app, pilot)
+            with patch.object(Index, "_extract", pause_during_extraction):
+                try:
+                    await pilot.press("ctrl+r", "enter")
+                    self.assertTrue(await asyncio.to_thread(started.wait, 3))
+                    self.assertIsNotNone(self.reader.get(new_file))
+                    await pilot.click("#scan-stop")
+                    self.assertTrue(app.scan_job.stop.is_set())
+                finally:
+                    release.set()
+                await self.settle(app, pilot)
+            self.assertEqual(self.reader.get(new_file)["semantic_status"], "pending")
+            self.assertIn("new.py", [row["name"] for row in app.rows["files"]])
+
+    async def test_scan_refuses_a_service_switch_during_confirmation(self):
+        new_file = self.write("new.py")
+        other_db = self.home / "other.sqlite"
+        with Index(other_db):
+            pass
+        app = FilegnosApp(client=Client(timeout=2))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.settle(app, pilot)
+            await pilot.press("ctrl+r")
+            with Index(other_db, read_only=True) as other, patch.object(self.server, "index", other):
+                await pilot.press("enter")
+                await self.settle(app, pilot)
+                self.assertIsNone(self.reader.get(new_file))
+                self.assertEqual(other.status()["roots"], [])
+                self.assertIsNone(app.scan_job)
 
     async def test_accounting_reduced_page_does_not_skip_branches(self):
         self.server.page_caps["usage"] = 2

@@ -145,6 +145,18 @@ class StateTests(unittest.TestCase):
             Index(read_only=True)
         self.assertFalse(self.state.exists())
 
+    def test_existing_writer_never_creates_or_migrates_an_advertised_database(self):
+        with self.assertRaises(FileNotFoundError):
+            Index(existing=True)
+        self.assertFalse(self.state.exists())
+        with Index() as writer, writer.db:
+            writer.db.execute("UPDATE settings SET value='old' WHERE key='extractor_version'")
+        with self.assertRaisesRegex(ValueError, "Incompatible index"):
+            Index(existing=True)
+        with Index(read_only=True) as reader:
+            version = reader.db.execute("SELECT value FROM settings WHERE key='extractor_version'").fetchone()
+            self.assertEqual(version[0], "old")
+
     @unittest.skipUnless(os.name == "posix", "POSIX permissions and links")
     def test_read_only_rejects_nonprivate_or_linked_state_without_repair(self):
         with Index():
@@ -153,6 +165,8 @@ class StateTests(unittest.TestCase):
             path.chmod(mode)
             with self.assertRaises(PermissionError):
                 Index(read_only=True)
+            with self.assertRaises(PermissionError):
+                Index(existing=True)
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), mode)
             path.chmod(mode & 0o700)
 

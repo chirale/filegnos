@@ -12,6 +12,10 @@ Screen {
 #menu Button:hover, #menu Button.active { background: #153b75; color: #ffffa6; text-style: bold; }
 #menu Button:focus { background: #ffe28a; color: #08142b; text-style: bold; }
 #connection { height: 1; background: #172844; color: #91e0d3; padding: 0 1; }
+#scan-bar { display: none; height: 1; background: #20345a; color: #ffe28a; }
+#scan-progress { width: 1fr; height: 1; text-wrap: nowrap; text-overflow: ellipsis; }
+#scan-stop { width: 14; min-width: 14; background: #245270; text-style: bold; }
+#scan-stop:focus, #scan-stop:hover { background: #ffe28a; color: #08142b; }
 #scope { height: 1; }
 #roots { width: 2fr; }
 #metric { width: 1fr; min-width: 24; }

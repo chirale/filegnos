@@ -22,7 +22,7 @@ def terminal_size():
 def main(argv=None, *, service=None):
     parser = argparse.ArgumentParser(
         prog="filegnos.sh" if service else None,
-        description="Filegnos terminal atlas — a read-only UDS client",
+        description="Filegnos terminal atlas — browse the local index and scan directories with Ctrl+R",
         epilog=("Reuse the local service or start one for this session. "
                 "--offline and --socket disable automatic startup.") if service else None)
     destination = parser.add_mutually_exclusive_group()

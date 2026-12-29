@@ -21,6 +21,11 @@ the online terminal atlas connect to a local service.
 
 ## Build an inventory
 
+In the [terminal atlas](tui.md#scan-a-directory), press **Ctrl+R**, enter
+a directory and press **Enter**. Clear **Include subdirectories** to
+update only immediate entries and retain earlier data below them with
+partial coverage. Clear **Semantic enrichment** for metadata only.
+
 Run these examples from the root of a Filegnos checkout. Substitute `python3`
 for `python` if necessary. Start with a directory you can inspect as an
 ordinary user. Hidden directories and installed dependencies are in scope.
@@ -581,7 +586,8 @@ Use separate OS accounts and databases when clients need different access.
 See [socket permissions](api.md#socket-paths-and-permissions) for home directory
 requirements.
 
-Clients can only read the index. The server itself processes up to ten
+The socket API is read-only. The atlas can start a separate local scan
+with **Ctrl+R**. The server itself processes up to ten
 pending files per batch by default. Use `--enrich-batch 0` to disable
 enrichment. To detect external changes, run `scan` on the same database or
 restart the server with polling enabled.

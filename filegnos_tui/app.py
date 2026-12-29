@@ -1,11 +1,14 @@
-"""Terminal atlas. Inventory access is exclusively through the public UDS client."""
+"""Terminal atlas with read-only socket queries and explicit local scans."""
 
 from __future__ import annotations
 
 import asyncio
 from collections import deque
 from dataclasses import dataclass
+import os
 import posixpath
+import sqlite3
+import time
 from urllib.parse import unquote
 
 from rich.syntax import Syntax
@@ -24,6 +27,8 @@ from .presentation import (accounting_note, clean, dump, engine_table, folder, m
                            search_table, size, source_files, source_kind, source_table)
 from .portraits import MACOS_PREVIEW, Portrait, PortraitBackend, open_in_preview
 from .records import record_fields
+from .scan_dialog import ScanDialog, ScanRequest
+from .scanning import ScanCancelled, ScanJob, scan_database
 from .treemap import DiskMap
 
 
@@ -44,9 +49,15 @@ In wide tables, **Left / Right** scroll horizontally to reveal clipped columns.
 **F8** reconnects to the socket. **F9** refreshes the current view from the
 saved index. **F10 / Ctrl+Q** quits. **Escape** closes this window or an inspector.
 
+**Ctrl+R** or **Scan** opens a directory prompt. Check the directory and
+destination index, then press **Enter** to scan. Turn off **Include
+subdirectories** to refresh just the immediate entries. **Semantic enrichment**
+reads up to 100 pending files across the index. Use **Stop** or **Escape**
+during a scan to cancel. Once saved, metadata survives cancelled enrichment.
+The atlas refreshes automatically. Scans require the default local socket.
+
 From a Linux or macOS checkout, `./filegnos.sh` starts the service if needed.
 For a separate service, run `python -m filegnos serve` in another terminal.
-If the index is empty, run `python -m filegnos scan PATH` and press **F8**.
 Large subtrees may need more time. Try `--timeout 60` when launching the atlas.
 
 ## Inventory
@@ -71,8 +82,7 @@ producer credited by the Library when package metadata is missing.
 
 Record explains recognized labels and links to the offline Library.
 The next tabs show raw metadata, symbols, relationships and a bounded
-context map. Nothing here opens indexed file contents, launches an
-engine, scans a directory or changes the database. Engine candidates are
+context map. Browsing these views only queries saved data. Engine candidates are
 saved observations; runtime compatibility remains unknown.
 
 ## Space is an observation
@@ -328,6 +338,8 @@ class FilegnosApp(App):
         Binding("f5", "view('engines')", "Engines"), Binding("f6", "view('library')", "Library"),
         Binding("f7", "view('status')", "Status"), Binding("f8", "connect", "Connect"),
         Binding("f9", "refresh", "Refresh"), Binding("f10", "quit", "Quit", priority=True),
+        Binding("ctrl+r", "scan", "Scan", show=False),
+        Binding("escape", "stop_scan", "Stop scan", show=False),
         Binding("ctrl+q", "quit", "Quit", show=False, priority=True),
         Binding("backspace", "up", "Parent", show=False),
     ]
@@ -351,6 +363,8 @@ class FilegnosApp(App):
         self.offline = offline
         self.portrait_backend = portrait_backend or PortraitBackend()
         self.connected = False
+        self.scan_database = None
+        self.scan_job = None
         self.methods = set()
         self.engine_grouping = False
         self.model_order = False
@@ -372,12 +386,16 @@ class FilegnosApp(App):
         self.initializing = True
 
     def compose(self) -> ComposeResult:
-        yield Static(" FILEGNOS  ▪  TERMINAL ATLAS                              LOCAL INDEX / READ ONLY", id="masthead")
+        yield Static(" FILEGNOS  ▪  TERMINAL ATLAS                                  LOCAL FILE INDEX", id="masthead")
         with Horizontal(id="menu"):
             for key, label in (("tree", "F2 Tree"), ("areas", "F3 Areas"), ("search", "F4 Search"),
                                ("engines", "F5 Engines"), ("library", "F6 Library"), ("status", "F7 Status")):
                 yield Button(label, id="nav-" + key)
+            yield Button("Ctrl+R Scan", id="nav-scan")
         yield Static("OFFLINE · Connecting to the local socket…", id="connection", markup=False)
+        with Horizontal(id="scan-bar"):
+            yield Static("", id="scan-progress", markup=False)
+            yield Button("Stop · Esc", id="scan-stop")
         with Horizontal(id="scope"):
             yield Select([], prompt="Indexed root", id="roots")
             yield Select([("Logical paths", "logical-paths"), ("Logical unique", "logical-unique"),
@@ -510,7 +528,8 @@ class FilegnosApp(App):
         self.notify(clean(exc), title="Socket request failed", severity="warning")
 
     @work(exclusive=True, group="connection")
-    async def action_connect(self):
+    async def action_connect(self, *, scanned_path=None):
+        self.scan_database = None
         self.query_one("#connection", Static).update("CONNECTING · waiting for the local service…")
         try:
             caps = await self.rpc("capabilities")
@@ -530,6 +549,7 @@ class FilegnosApp(App):
                 self.query_one("#search-note", Static).update("Source groups unavailable. Use Find to list files.")
             status = await self.rpc("status")
             self.connected = True
+            self.scan_database = scan_database(self.client, caps)
             self.query_one("#connection", Static).update(
                 f"CONNECTED · API v1 · {status.get('nodes', 0):,} indexed nodes · saved checkpoint · F9 refresh")
             self.query_one("#status-data", Static).update(evidence({"capabilities": caps, "status": status}))
@@ -539,11 +559,11 @@ class FilegnosApp(App):
                 select.set_options([(clean(path), path) for path in roots])
             self.reset_tree(roots)
             if roots:
-                previous = self.current_path or ""
+                previous = scanned_path or self.current_path or ""
                 owner = next((root for root in roots if previous == root or
                               previous.startswith(root.rstrip("/\\") + "/") or
                               previous.startswith(root.rstrip("/\\") + "\\")), None)
-                target = self.start_path or (previous if owner else roots[0])
+                target = scanned_path or self.start_path or (previous if owner else roots[0])
                 with self.prevent(Select.Changed):
                     select.value = owner or roots[0]
                 self.start_path = None
@@ -551,7 +571,8 @@ class FilegnosApp(App):
             else:
                 self.current_path = None
                 self.clear_inventory()
-                self.query_one("#files-note", Static).update("The index has no roots. Run: python -m filegnos scan PATH")
+                hint = "Press Ctrl+R to scan a directory." if self.scan_database else "Run: python -m filegnos scan PATH"
+                self.query_one("#files-note", Static).update("The index has no roots. " + hint)
         except (ClientError, KeyError, TypeError, ValueError) as exc:
             self.connected = False
             self.failure(exc)
@@ -761,6 +782,90 @@ class FilegnosApp(App):
     def action_help(self):
         self.push_screen(HelpScreen())
 
+    def action_scan(self):
+        if self.scan_job:
+            self.notify("A scan is running. Use Stop or Esc to cancel it.", title="Scan")
+            return
+        if not self.connected:
+            self.notify("Connect to the local service with F8 first.", title="Scan unavailable", severity="warning")
+            return
+        if not self.scan_database:
+            reason = ("Restart the local service with an updated Filegnos and press F8."
+                      if getattr(self.client, "uses_default_socket", False)
+                      else "Launch without --socket to scan the local index.")
+            self.notify(reason, title="Scan unavailable", severity="warning")
+            return
+        path = self.current_path or self.start_path or os.getcwd()
+        tree = self.query_one("#directory-tree", Tree)
+        if tree.has_focus and tree.cursor_node:
+            node = tree.cursor_node.data or {}
+            if node.get("kind") == "directory":
+                path = node["path"]
+        database = self.scan_database
+        self.push_screen(ScanDialog(path, database), lambda request: self.start_scan(request, database))
+
+    def start_scan(self, request: ScanRequest | None, database: str):
+        if request is None or self.scan_job:
+            return
+        self.scan_job = ScanJob(request, database)
+        self.query_one("#scan-stop", Button).disabled = False
+        self.query_one("#scan-bar").display = True
+        self.run_scan(self.scan_job)
+
+    def action_stop_scan(self):
+        if self.scan_job:
+            self.scan_job.stop.set()
+            self.query_one("#scan-stop", Button).disabled = True
+
+    @work(group="scan")
+    async def run_scan(self, job: ScanJob):
+        original_path = self.current_path
+        started = time.monotonic()
+        progress = self.query_one("#scan-progress", Static)
+
+        def display_progress():
+            label = "Stopping…" if job.stop.is_set() else job.progress
+            progress.update(f" {label} · {int(time.monotonic() - started)}s · {clean(job.request.path)}")
+
+        display_progress()
+        timer = self.set_interval(0.25, display_progress)
+        try:
+            await asyncio.to_thread(job.run, self.client)
+        except asyncio.CancelledError:
+            job.stop.set()
+            raise
+        except ScanCancelled:
+            self.notify("Index saved. Enrichment stopped." if job.result else "Scan stopped. No changes saved.")
+        except (ClientError, OSError, ValueError, sqlite3.Error) as exc:
+            title = "Index saved · Enrichment failed" if job.result else "Scan failed"
+            self.notify(clean(exc), title=title, severity="error", timeout=8)
+        else:
+            result = job.result
+            summary = (f"{result['added']:,} added · {result['changed']:,} changed"
+                       f" · {result['deleted']:,} removed from index")
+            if result.get("skipped_directories"):
+                summary += f" · {result['skipped_directories']:,} subdirectories skipped"
+            if result["errors"]:
+                summary += f" · {len(result['errors']):,} errors (F7 for details)"
+            analysis = result.get("enrichment")
+            if analysis:
+                summary += f" · {analysis['ready']} enriched"
+                if analysis["error"]:
+                    summary += f" · {analysis['error']} analysis errors"
+            warning = result["errors"] or (analysis and analysis["error"])
+            self.notify(summary, title="Scan complete", severity="warning" if warning else "information")
+        finally:
+            timer.stop()
+            self.scan_job = None
+            self.query_one("#scan-bar").display = False
+
+        if job.result:
+            # Keep the user's position if they navigated while the scan ran.
+            target = job.request.path if self.current_path == original_path else self.current_path
+            self.action_connect(scanned_path=target)
+            if self.query_one("#views", ContentSwitcher).current in {"search", "engines"}:
+                self.action_refresh()
+
     def action_up(self):
         view = self.query_one("#views", ContentSwitcher).current
         if view == "library":
@@ -786,7 +891,11 @@ class FilegnosApp(App):
     @on(Button.Pressed)
     def buttons(self, event):
         key = event.button.id or ""
-        if key.startswith("nav-"):
+        if key == "nav-scan":
+            self.action_scan()
+        elif key == "scan-stop":
+            self.action_stop_scan()
+        elif key.startswith("nav-"):
             self.action_view(key[4:])
         elif key == "parent":
             self.action_up()
