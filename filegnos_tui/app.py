@@ -68,6 +68,8 @@ other terminals show a Unicode rendition of the same image. The library
 footer reports the selected display mode. Use `--images unicode` to disable
 graphics detection, or `--images sixel` / `--images kitty` to override it.
 Native PNG protocols require Python 3.12+; Python 3.11 uses Unicode.
+Use `--article engines/splash` to start on a specific Library card, or combine
+it with `--offline` to read without connecting to the service.
 
 ## License notices
 
@@ -194,14 +196,21 @@ class FilegnosApp(App):
         Binding("backspace", "up", "Parent", show=False),
     ]
 
-    def __init__(self, client=None, *, docs_dir=None, start_path=None, offline=False, portrait_backend=None):
+    def __init__(self, client=None, *, docs_dir=None, start_path=None, start_article=None,
+                 offline=False, portrait_backend=None):
         super().__init__()
         self.client = client if client is not None else Client()
         self.articles = load_articles(docs_dir)
         self.article_by_id = {article.id: article for article in self.articles}
+        if start_article is not None:
+            if start_path is not None:
+                raise ValueError("Choose either an indexed path or a Library article as the initial destination")
+            if start_article not in self.article_by_id:
+                raise ValueError(f"Unknown Library article ID: {start_article!r}")
         self.current_article = None
         self._article_render = None
         self.start_path = start_path
+        self.start_article = start_article
         self.offline = offline
         self.portrait_backend = portrait_backend or PortraitBackend()
         self.connected = False
@@ -322,9 +331,10 @@ class FilegnosApp(App):
         self.initializing = False
         if self.offline:
             self.query_one("#connection", Static).update("OFFLINE EDITION · F8 connects to the local service")
-            self.action_view("library")
         else:
             self.action_connect()
+        if self.offline or self.start_article is not None:
+            self.action_view("library")
 
     def on_resize(self, event):
         self.screen.set_class(event.size.width < 100 or event.size.height < 30, "compact")
@@ -682,11 +692,14 @@ class FilegnosApp(App):
                 and (not query or query in (article.title + " " + article.summary + " " + article.body).casefold())]
         self.fill_table("articles", rows, [(a.title, a.section) for a in rows])
         if rows:
-            # Start on the project's actual README regardless of its heading
-            # or catalog position; later filtering keeps a visible selection.
-            preferred = ("project/readme.md" if initial else
-                         self.current_article.id.casefold() if self.current_article else "")
-            selected = next((article for article in rows if article.id.casefold() == preferred), rows[0])
+            # Explicit IDs are exact; the default README lookup ignores case.
+            # Later filtering preserves the reader's current selection.
+            preferred = (self.start_article if initial else
+                         self.current_article.id if self.current_article else None)
+            selected = next((article for article in rows if article.id == preferred), None)
+            if selected is None:
+                selected = next((article for article in rows
+                                 if initial and article.id.casefold() == "project/readme.md"), rows[0])
             self.show_article(selected.id)
         else:
             self.query_one("#article-title", Static).update("No matching articles")

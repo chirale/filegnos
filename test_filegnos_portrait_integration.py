@@ -74,10 +74,55 @@ else:
                                 cwd=Path(__file__).parent, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("--images", result.stdout)
+        self.assertIn("--article", result.stdout)
 
 
 @unittest.skipUnless(textual is not None, "Install filegnos[tui] for terminal UI tests")
 class PortraitStartupTests(unittest.TestCase):
+    def test_article_cli_passes_exact_id_with_online_offline_and_custom_docs(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            docs = Path(temporary)
+            (docs / "REFERENCE.md").write_text("# Custom reference\n\nProject notes.", encoding="utf-8")
+            cases = [(["--article", "engines/splash"], "engines/splash", False, None),
+                     (["--offline", "--article", "engines/splash"], "engines/splash", True, None),
+                     (["--docs", str(docs), "--article", "project/REFERENCE.md"],
+                      "project/REFERENCE.md", False, docs)]
+            for arguments, identifier, offline, docs_dir in cases:
+                with self.subTest(arguments=arguments), \
+                        mock.patch("filegnos_tui.app.FilegnosApp", wraps=FilegnosApp) as construct, \
+                        mock.patch.object(FilegnosApp, "run", autospec=True) as run, \
+                        mock.patch("filegnos_tui.portraits.prepare_portraits", return_value=PortraitBackend()) as prepare, \
+                        mock.patch("filegnos_tui.__main__.terminal_size", return_value=None):
+                    self.assertEqual(main(arguments), 0)
+                    construct.assert_called_once()
+                    self.assertEqual(construct.call_args.kwargs["start_article"], identifier)
+                    self.assertEqual(construct.call_args.kwargs["offline"], offline)
+                    self.assertEqual(construct.call_args.kwargs["docs_dir"], docs_dir)
+                    run.assert_called_once()
+                    application = run.call_args.args[0]
+                    self.assertIn(identifier, application.article_by_id)
+                    prepare.assert_called_once_with("auto")
+
+    def test_invalid_article_ids_and_conflicting_destination_fail_before_probe(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            docs = Path(temporary)
+            (docs / "REFERENCE.md").write_text("# Reference", encoding="utf-8")
+            cases = [["--article", identifier] for identifier in
+                     ("engines/missing", "", "Engines/splash", " engines/splash")]
+            cases += [["--docs", str(docs), "--article", "project/reference.md"],
+                      ["/indexed/path", "--article", "engines/splash"]]
+            for arguments in cases:
+                with self.subTest(arguments=arguments), \
+                        mock.patch("filegnos_tui.portraits.prepare_portraits") as probe, \
+                        mock.patch.object(FilegnosApp, "run") as run, \
+                        redirect_stderr(io.StringIO()) as errors:
+                    with self.assertRaises(SystemExit) as stopped:
+                        main(arguments)
+                    self.assertEqual(stopped.exception.code, 2)
+                    self.assertIn("article", errors.getvalue().casefold())
+                    probe.assert_not_called()
+                    run.assert_not_called()
+
     def test_image_modes_are_prepared_before_textual_run(self):
         for mode in ("auto", "unicode", "sixel", "kitty"):
             with self.subTest(mode=mode):
@@ -165,6 +210,48 @@ class PortraitReaderTests(unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
             await app.workers.wait_for_complete()
         await pilot.pause()
+
+    async def test_explicit_splash_article_opens_library_and_only_selects_initially(self):
+        app = FilegnosApp(offline=True, start_article="engines/splash")
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.settle(app, pilot)
+            self.assertEqual(app.query_one("#views", ContentSwitcher).current, "library")
+            self.assertEqual(app.current_article.id, "engines/splash")
+            self.assertEqual(app.current_article.title, "Splash")
+            self.assertEqual(app.selected_row("articles").id, "engines/splash")
+            app.show_article("people/alan-turing")
+            await self.settle(app, pilot)
+            await pilot.press("f2", "f6")
+            await self.settle(app, pilot)
+            self.assertEqual(app.current_article.id, "people/alan-turing")
+            query = app.query_one("#article-query", Input)
+            query.value = "Alan Turing"
+            await self.settle(app, pilot)
+            query.value = ""
+            await self.settle(app, pilot)
+            await pilot.press("f9")
+            await self.settle(app, pilot)
+            self.assertEqual(app.current_article.id, "people/alan-turing")
+
+    async def test_explicit_custom_document_uses_file_id_and_preserves_later_selection(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            docs = Path(temporary)
+            (docs / "README.md").write_text("# Project overview\n\nStart here.", encoding="utf-8")
+            (docs / "REFERENCE.md").write_text("# Custom API guide\n\nSelected by filename.", encoding="utf-8")
+            app = FilegnosApp(offline=True, docs_dir=docs, start_article="project/REFERENCE.md")
+            async with app.run_test(size=(120, 40)) as pilot:
+                await self.settle(app, pilot)
+                self.assertEqual(app.query_one("#views", ContentSwitcher).current, "library")
+                self.assertEqual(app.current_article.id, "project/REFERENCE.md")
+                self.assertEqual(app.current_article.title, "Custom API guide")
+                self.assertEqual(app.current_article.source, str(docs / "REFERENCE.md"))
+                self.assertEqual(app.selected_row("articles").id, "project/REFERENCE.md")
+                self.assertFalse(app.query_one("#portrait-panel").display)
+                app.show_article("project/README.md")
+                await self.settle(app, pilot)
+                await pilot.press("f2", "f6", "f9")
+                await self.settle(app, pilot)
+                self.assertEqual(app.current_article.id, "project/README.md")
 
     async def test_project_readme_opens_first_without_resetting_later_navigation(self):
         with tempfile.TemporaryDirectory() as temporary:

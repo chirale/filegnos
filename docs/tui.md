@@ -32,7 +32,10 @@ Unix sockets, including Python builds which omit `socket.AF_UNIX`.
 filegnos-tui /path/already/in/the/index
 filegnos-tui --offline
 filegnos-tui --offline --images unicode
+filegnos-tui --article engines/splash
+filegnos-tui --offline --article engines/splash
 filegnos-tui --docs /path/to/filegnos/checkout
+filegnos-tui --docs /path/to/filegnos/checkout --article project/REFERENCE.md
 filegnos-tui --socket /absolute/path/to/index.sock --timeout 15
 ```
 
@@ -127,6 +130,17 @@ Concept cards explain transformers, attention, inference, training,
 quantization, KV caches, embeddings, backpropagation, GGUF and safetensors.
 The encyclopedia initially opens the project's README, when available. Moving
 between views or clearing a filter preserves a later reading selection.
+
+`--article ID` opens Library directly on a specific article. IDs are exact and
+case-sensitive: `engines/splash` selects the Splash dossier, while
+`project/REFERENCE.md` selects that project filename, regardless of its Markdown
+heading. With `--docs`, the ID must exist in the chosen documents or bundled
+curated articles. Unknown or empty IDs are argument errors reported before
+terminal graphics detection. The option sets only the initial selection;
+later navigation and filtering do not return to it. Service connection behavior
+is unchanged, so add `--offline` to browse without connecting. The positional
+indexed path and `--article` are mutually exclusive initial destinations.
+
 Six local PNG portraits adapt the supplied CC0 and CC BY
 photographs into monochrome 1990s newspaper pixel art. Captions describe the
 subject and occasion. Every photograph caption ends with an asterisk pointing

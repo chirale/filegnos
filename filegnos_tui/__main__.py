@@ -20,7 +20,10 @@ def terminal_size():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Filegnos terminal atlas — a read-only UDS client")
-    parser.add_argument("path", nargs="?", help="Initially select this indexed path (as seen by the server)")
+    destination = parser.add_mutually_exclusive_group()
+    destination.add_argument("path", nargs="?", help="Initially select this indexed path (as seen by the server)")
+    destination.add_argument("--article", metavar="ID",
+                             help="Open a Library article, e.g. engines/splash or project/README.md")
     parser.add_argument("--socket", type=Path, help="Socket endpoint (default: ~/.filegnos/run/index.sock)")
     parser.add_argument("--timeout", type=float, default=5.0, help="Per-request timeout in seconds (default: 5)")
     parser.add_argument("--docs", type=Path, help="Project checkout or Markdown directory for the library")
@@ -41,7 +44,7 @@ def main(argv=None):
     from filegnos_client import Client
     try:
         app = FilegnosApp(Client(args.socket, timeout=args.timeout), docs_dir=args.docs,
-                          start_path=args.path, offline=args.offline)
+                          start_path=args.path, start_article=args.article, offline=args.offline)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     from .portraits import prepare_portraits

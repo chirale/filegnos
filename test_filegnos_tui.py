@@ -215,6 +215,32 @@ class TerminalSocketTests(unittest.IsolatedAsyncioTestCase):
             await self.settle(app, pilot)
             self.assertTrue(any("Hinton" in article.title for article in app.rows["articles"]))
 
+    async def test_initial_article_stays_visible_after_connection_and_reconnect(self):
+        app = FilegnosApp(client=Client(timeout=2), start_article="engines/splash")
+        async with app.run_test(size=(120, 40)) as pilot:
+            await self.settle(app, pilot)
+            self.assertTrue(app.connected)
+            self.assertEqual(app.current_path, self.path())
+            self.assertEqual(app.query_one("#views", ContentSwitcher).current, "library")
+            self.assertEqual(app.current_article.id, "engines/splash")
+            self.assertEqual(app.selected_row("articles").id, "engines/splash")
+            app.show_article("concepts/transformers")
+            await pilot.press("f8")
+            await self.settle(app, pilot)
+            self.assertTrue(app.connected)
+            self.assertEqual(app.current_article.id, "concepts/transformers")
+            self.assertEqual(app.query_one("#views", ContentSwitcher).current, "library")
+
+    async def test_initial_article_remains_available_when_socket_connection_fails(self):
+        self.stop_server()
+        app = FilegnosApp(client=Client(timeout=0.1), start_article="engines/splash")
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.settle(app, pilot)
+            self.assertFalse(app.connected)
+            self.assertIn("REQUEST FAILED", self.content(app, "#connection"))
+            self.assertEqual(app.query_one("#views", ContentSwitcher).current, "library")
+            self.assertEqual(app.current_article.id, "engines/splash")
+
     async def test_offline_library_and_reconnect_after_service_restart(self):
         app = FilegnosApp(client=Client(timeout=0.5), offline=True)
         async with app.run_test(size=(100, 30)) as pilot:
