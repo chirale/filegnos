@@ -115,17 +115,18 @@ fails, the benchmark step is skipped. The upload step still attempts to
 collect any reports produced. The configured artifact retention period is
 14 days.
 
-The terminal matrix installs the TUI extra on Python 3.11 and 3.12. It runs
-the socket client, Library, image and headless interface tests. On Linux and
+The terminal matrix installs the TUI extra on Python 3.11 and 3.12 on Linux
+and Windows, and on Python 3.12 on macOS 26 Intel. It runs the socket client,
+Library, image and headless interface tests. On Linux and
 macOS, [launcher tests](../test_filegnos_launcher.py) also exercise shell
 startup, automatic recovery and service reuse. A pseudoterminal test launches
 the actual script with Apple Terminal's environment, checks the connection
 and grayscale portrait output, then exits with Ctrl+Q.
 
-On `macos-15` and `macos-latest` the Python 3.14 jobs use `uv` to create a
-virtual environment and install the checkout with `.[tui]` before running
-the full suite. CI checks
-the Preview command and button with mocks. Use [the Mac test prompt](../MACOS.md)
+On Apple Silicon the core jobs use `uv` to create a virtual environment and
+install the checkout with `.[tui]` before running the full suite. This covers
+Python 3.11 and 3.14 on `macos-latest` and Python 3.14 on `macos-15`.
+CI checks the Preview command and button with mocks. Use [the Mac test prompt](../MACOS.md)
 to verify the visual result in Terminal.app and Preview on a Mac with a desktop.
 
 ### Historical results
