@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 from pathlib import Path
@@ -89,6 +90,67 @@ def unix_accept(listener):
     return listener.accept()[0]
 
 
+class ServiceBusyError(FileExistsError):
+    """Another owner has the service lock or a live endpoint."""
+
+
+def _lock_service(path):
+    """Keep the same lock inode across restarts, including a crash before listen()."""
+    import fcntl
+
+    lock = path.with_name("index.lock")
+    fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_nlink != 1 or info.st_mode & 0o077):
+            raise PermissionError(f"Expected a private service lock: {lock}")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ServiceBusyError(f"A Filegnos server already owns {path}") from exc
+        if not os.path.samestat(info, lock.lstat()):
+            raise PermissionError(f"Service lock changed during startup: {lock}")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _recover_socket(path):
+    """Under the service lock, remove only an unchanged, ownerless socket."""
+    try:
+        original = path.lstat()
+    except FileNotFoundError:
+        return
+    if (not stat.S_ISSOCK(original.st_mode) or original.st_uid != os.getuid()
+            or original.st_nlink != 1 or original.st_mode & 0o077):
+        raise FileExistsError(f"Refusing to replace an unsafe socket path: {path}")
+    # Older servers have no lock. A bound stream can refuse connections
+    # before listen() or with a full queue on macOS. A datagram probe then
+    # reports EPROTOTYPE without taking a place in the accept queue. A
+    # leftover inode refuses both types. Never send data or infer from a timeout.
+    for kind in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
+        with unix_socket(kind) as probe:
+            probe.settimeout(0.25)
+            try:
+                probe.connect(str(path))
+            except ConnectionRefusedError:
+                pass
+            except OSError as exc:
+                if exc.errno == errno.EPROTOTYPE:
+                    raise ServiceBusyError(f"Socket already bound: {path}") from exc
+                raise
+            else:
+                raise ServiceBusyError(f"Socket already in use: {path}")
+        current = path.lstat()
+        if (not os.path.samestat(original, current) or current.st_ctime_ns != original.st_ctime_ns
+                or current.st_mode != original.st_mode or current.st_uid != original.st_uid
+                or current.st_nlink != 1):
+            raise FileExistsError(f"Socket changed during startup: {path}")
+    path.unlink()
+
+
 class RPCError(ValueError):
     def __init__(self, code, message):
         super().__init__(message)
@@ -123,8 +185,8 @@ def _string(params, name, default=None, maximum=32768):
 class IndexServer:
     """One reader and bounded one-request connections.
 
-    The socket parent is an owner-only directory on POSIX. An existing endpoint is
-    never removed, even when it appears stale. On Windows, access follows the
+    On POSIX a lifetime lock serializes endpoint recovery and ownership.
+    On Windows existing paths are never replaced and access follows the
     directory ACL; Unix mode bits do not provide an equivalent access guarantee.
     """
 
@@ -136,11 +198,14 @@ class IndexServer:
         self.selector = selectors.DefaultSelector()
         self.sockets = []
         self.owned_paths = {}
+        self._lock_fd = None
         self.datagram_error = None
         self.started = False
 
     def _bind(self, path, kind):
-        if os.path.lexists(path):
+        if self._lock_fd is not None:
+            _recover_socket(path)
+        elif os.path.lexists(path):
             raise FileExistsError(f"Socket path already exists: {path}. Check for a running Filegnos server")
         sock = unix_socket(kind)
         try:
@@ -165,6 +230,8 @@ class IndexServer:
             raise OSError("AF_UNIX is unavailable in this Python/operating system")
         try:
             self.path = socket_path(for_server=True)
+            if os.name == "posix":
+                self._lock_fd = _lock_service(self.path)
             self._bind(self.path, socket.SOCK_STREAM)
             if self.datagram_requested:
                 try:
@@ -353,6 +420,14 @@ class IndexServer:
             self.serve_once()
 
     def close(self):
+        try:
+            self._close_endpoints()
+        finally:
+            if self._lock_fd is not None:
+                os.close(self._lock_fd)
+                self._lock_fd = None
+
+    def _close_endpoints(self):
         for sock in self.sockets:
             try:
                 self.selector.unregister(sock)

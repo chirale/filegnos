@@ -212,8 +212,10 @@ class Client:
             hint = "Start 'python -m filegnos serve'" if self._default_path else "Check the socket path"
             raise ConnectionError(f"Socket missing. {hint}. Cannot query {self.socket_path}") from exc
         except ConnectionRefusedError as exc:
-            raise ConnectionError(f"Connection refused. Check the service before removing any socket. "
-                                  f"Cannot query {self.socket_path}") from exc
+            hint = "Check the service at this socket"
+            if self._default_path and os.name == "posix":
+                hint = "Start './filegnos.sh' or 'python -m filegnos serve' to recover a stale socket"
+            raise ConnectionError(f"Connection refused. {hint}. Cannot query {self.socket_path}") from exc
         except TimeoutError as exc:
             raise ConnectionError(f"{method} timed out after {self.timeout:g}s. "
                                   f"Cannot query {self.socket_path}") from exc

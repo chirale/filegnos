@@ -251,7 +251,7 @@ class IPCTests(unittest.TestCase):
             message = dict(jsonrpc="2.0", id=1, method=method, params=params)
             return request(message, timeout=3)["result"]
 
-        with Index(base / "live.sqlite") as writer, ThreadPoolExecutor(1) as pool:
+        with IndexServer(None) as server, Index(base / "live.sqlite") as writer, ThreadPoolExecutor(1) as pool:
             writer.scan(root)
             module.write_text("import pathlib")
             totals, extract = writer._totals, writer._extract
@@ -268,7 +268,7 @@ class IPCTests(unittest.TestCase):
 
             with patch.object(writer, "_totals", paused_scan), patch.object(writer, "_extract", paused_parse), \
                     patch.object(cli, "_json"):
-                job = pool.submit(cli._serve, writer, args, stop)
+                job = pool.submit(cli._serve, server, writer, args, stop)
                 try:
                     self.assertTrue(scanning.wait(5))
                     self.assertEqual(rpc("capabilities")["socket"], str(self.path))
@@ -284,7 +284,7 @@ class IPCTests(unittest.TestCase):
                     finish_parse.set()
                     job.result(timeout=5)
             self.assertEqual(writer.get(module)["semantic_status"], "ready")
-            self.assertFalse(self.path.exists())
+        self.assertFalse(self.path.exists())
 
     def test_real_index_search_get_and_relations(self):
         from filegnos.core import Index
@@ -349,7 +349,7 @@ class IPCTests(unittest.TestCase):
             self.assertEqual(json.loads(self.server.handle(raw))["error"]["code"], -32600)
         self.assertEqual(json.loads(self.server.handle(b'{"x": NaN}'))["error"]["code"], -32700)
 
-    def test_existing_endpoint_is_never_removed(self):
+    def test_active_service_and_unrelated_files_are_never_removed(self):
         collision = IndexServer(FakeIndex())
         with self.assertRaises(FileExistsError):
             collision.start()

@@ -1,36 +1,51 @@
 """Run the terminal atlas with a local service scoped to this session."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import signal
 import sqlite3
 import sys
 import threading
+import time
 
-from filegnos_client import ClientError
+from filegnos_client import ClientError, ConnectionError
 from filegnos_tui.__main__ import main as tui_main
 
 from .cli import _safe
 from .core import Index
-from .ipc import IndexServer
-from .state import socket_path
+from .ipc import IndexServer, ServiceBusyError
+
+
+def _wait_for_service(client):
+    # A simultaneous owner can still be between lock, bind, chmod and listen.
+    # Retry only startup transitions, never bypass the client's access checks.
+    deadline = time.monotonic() + min(client.timeout, 2)
+    while True:
+        try:
+            caps = client.capabilities()
+        except ConnectionError as exc:
+            if (not isinstance(exc.__cause__, (FileNotFoundError, ConnectionRefusedError, PermissionError))
+                    or time.monotonic() >= deadline):
+                raise
+            time.sleep(0.05)
+        else:
+            if caps.get("api_version") != 1:
+                raise ClientError("This client requires Filegnos API v1")
+            return
 
 
 @contextmanager
 def local_service(client):
-    try:
-        socket_path()
-    except FileNotFoundError:
-        # Only a missing endpoint permits startup. Never replace a refused,
-        # busy or unsafe socket, or assume a slow service is dead.
-        pass
-    else:
-        if client.capabilities().get("api_version") != 1:
-            raise ClientError("This client requires Filegnos API v1")
-        yield
-        return
-
-    # Initialize the schema as for 'serve', without polling or enrichment.
-    with Index() as writer, Index(writer.path, read_only=True) as reader, IndexServer(reader) as server:
+    with ExitStack() as stack:
+        # Claim the endpoint before initializing SQLite. Two simultaneous
+        # launchers must not both try to create the first checkpoint.
+        try:
+            server = stack.enter_context(IndexServer(None))
+        except ServiceBusyError:
+            _wait_for_service(client)
+            yield
+            return
+        writer = stack.enter_context(Index())
+        server.index = stack.enter_context(Index(writer.path, read_only=True))
         stop = threading.Event()
         thread = threading.Thread(target=server.serve_forever, args=(stop,), name="filegnos-service")
         thread.start()

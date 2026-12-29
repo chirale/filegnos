@@ -35,6 +35,15 @@ CAPABILITY_TESTS = {
         "test_filegnos_ipc.IPCTests.test_shared_socket_parent_is_rejected",
         "test_filegnos_ipc.IPCTests.test_socket_permissions_are_private",
     ],
+    "socket_recovery": [
+        "test_filegnos_launcher.LauncherTests.test_serve_recovers_after_crash_and_excludes_a_second_server",
+        "test_filegnos_launcher.LauncherTests.test_launcher_recovers_only_on_startup_and_keeps_checkpoint",
+        "test_filegnos_launcher.LauncherTests.test_simultaneous_launchers_share_a_single_service",
+        "test_filegnos_launcher.LauncherTests.test_unlocked_bound_or_unresponsive_listener_is_not_stale",
+        "test_filegnos_launcher.LauncherTests.test_unsafe_endpoint_is_never_replaced",
+        "test_filegnos_launcher.LauncherTests.test_unsafe_service_lock_prevents_recovery",
+        "test_filegnos_launcher.LauncherTests.test_replacement_during_probe_and_uncertain_errors_are_preserved",
+    ],
     "symlinks": [
         "test_filegnos_core.CoreTests.test_symlink_directory_is_visible_but_never_traversed",
         "test_filegnos_semantic.SemanticTests.test_symlink_is_not_followed",
@@ -101,13 +110,13 @@ def main(argv=None):
     parser.add_argument("--require", choices=sorted(CAPABILITY_TESTS), action="append", default=[],
                         help="Require a capability (repeatable). linux_uid_isolation starts Docker containers")
     parser.add_argument("--require-platform-capabilities", action="store_true",
-                        help="Require stream, hardlinks and races; on POSIX also datagrams, permissions and symlinks")
+                        help="Require stream, hardlinks and races; on POSIX also socket recovery, datagrams, permissions and symlinks")
     args = parser.parse_args(argv)
     required = set(args.require)
     if args.require_platform_capabilities:
         required.update(("unix_stream", "hardlinks", "filesystem_races"))
         if os.name == "posix":
-            required.update(("unix_datagram", "posix_permissions", "symlinks"))
+            required.update(("unix_datagram", "posix_permissions", "symlinks", "socket_recovery"))
     started = time.perf_counter()
     suite = unittest.defaultTestLoader.discover(str(ROOT), pattern="test_filegnos*.py")
     # Docker access is opt-in. The Linux workflow explicitly requires both transports.

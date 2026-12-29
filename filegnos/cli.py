@@ -6,6 +6,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
 import math
+import os
 from pathlib import Path
 import sqlite3
 import sys
@@ -13,7 +14,6 @@ import threading
 import time
 
 from .ipc import IndexServer, request
-from .state import check_socket_home
 from .usage import METRICS
 
 
@@ -234,14 +234,12 @@ def _maintain(index, args, stop):
         stop.wait(min(threading.TIMEOUT_MAX, max(0, delay)))
 
 
-def _serve(writer, args, stop=None):
+def _serve(server, writer, args, stop=None):
     from .core import Index
-    if args.enrich_batch > 100000:
-        raise ValueError("--enrich-batch must be between 0 and 100000")
     stop = stop or threading.Event()
     with Index(writer.path, read_only=True) as reader, \
-            IndexServer(reader, datagram=args.datagram) as server, \
             ThreadPoolExecutor(max_workers=1, thread_name_prefix="filegnos-writer") as pool:
+        server.index = reader
         _json(server.capabilities())
         sys.stdout.flush()
         try:
@@ -264,12 +262,19 @@ def main(argv=None):
             except FileNotFoundError as exc:
                 raise ValueError(f"Socket missing. Start 'python -m filegnos serve'. {exc}") from exc
             except ConnectionRefusedError as exc:
-                raise ValueError("Connection refused. Check the service at ~/.filegnos/run/index.sock") from exc
+                hint = ("Start 'python -m filegnos serve' to recover a stale socket"
+                        if os.name == "posix" else "Check the service at ~/.filegnos/run/index.sock")
+                raise ValueError(f"Connection refused. {hint}") from exc
             _json(response)
             return 1 if isinstance(response, dict) and "error" in response else 0
-        if args.command == "serve":
-            check_socket_home()
         from .core import Index
+        if args.command == "serve":
+            if args.enrich_batch > 100000:
+                raise ValueError("--enrich-batch must be between 0 and 100000")
+            # A second server must not create or migrate a database.
+            with IndexServer(None, datagram=args.datagram) as server, Index(args.db) as writer:
+                _serve(server, writer, args)
+            return 0
         with Index(args.db, read_only=args.command == "engines") as index:
             if args.command == "scan":
                 result = index.scan(args.root, paths=args.changed,
@@ -310,8 +315,6 @@ def main(argv=None):
                 sys.stdout.write(json.dumps(result, ensure_ascii=True, separators=(",", ":")))
             elif args.command == "browse":
                 return _browse(index, args.path, args.metric)
-            elif args.command == "serve":
-                _serve(index, args)
         return 0
     except KeyboardInterrupt:
         return 130
