@@ -78,6 +78,27 @@ class CreditLinkTests(unittest.IsolatedAsyncioTestCase):
                 browser.assert_not_called()
                 rpc.assert_not_called()
 
+    async def test_image_opens_preview_but_star_and_footer_open_credits(self):
+        app = FilegnosApp(offline=True, start_article="people/yann-lecun")
+        async with app.run_test(size=(110, 32)) as pilot:
+            await self.settle(app, pilot)
+            await pilot.click("#portrait .portrait-unicode", offset=(3, 2))
+            await pilot.pause()
+            self.assertIsInstance(app.screen, ImageCredits)
+            self.assertEqual(app.screen.query_one("#image-tabs", TabbedContent).active, "image-tab")
+            preview = app.screen.query_one("#preview-art", Portrait)
+            self.assertEqual(preview.image_name, app.current_article.portrait_image)
+            self.assertGreater(preview.size.height, 5)
+            await pilot.press("escape")
+            await pilot.pause()
+            await self.click_star(app, pilot)
+            self.assertEqual(app.screen.query_one("#image-tabs", TabbedContent).active, "credits-tab")
+            await pilot.press("escape")
+            await pilot.pause()
+            await pilot.click("#image-credits")
+            await pilot.pause()
+            self.assertEqual(app.screen.query_one("#image-tabs", TabbedContent).active, "credits-tab")
+
     async def test_footer_opens_source_addresses_generation_and_preview(self):
         app = FilegnosApp(offline=True, start_article="models/qwen")
         async with app.run_test(size=(110, 30)) as pilot:

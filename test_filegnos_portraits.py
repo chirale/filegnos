@@ -343,6 +343,11 @@ class PortraitWidgetTests(unittest.IsolatedAsyncioTestCase):
                         await pilot.click(caption, offset=(x, y))
                         await pilot.pause()
                         self.assertEqual(len(app.requests), 2)
+                        self.assertFalse(any(request.preview for request in app.requests))
+                        if mode != "missing-pillow":
+                            await pilot.click(".portrait-raster" if mode == "native" else ".portrait-unicode")
+                            await pilot.pause()
+                            self.assertTrue(app.requests.pop().preview)
                         widget.set_portrait("hinton.png", "legacy", "Public domain.")
                         await pilot.pause()
                         caption = widget.query_one(portraits.PortraitCaption)
@@ -369,6 +374,7 @@ class PortraitWidgetTests(unittest.IsolatedAsyncioTestCase):
         from textual_image.widget import SixelImage
 
         backend = portraits.PortraitBackend("sixel", "test", widget_class=SixelImage)
+        requests = []
 
         class NativePortraitApp(App):
             CSS = """
@@ -388,6 +394,9 @@ class PortraitWidgetTests(unittest.IsolatedAsyncioTestCase):
                         yield portraits.Portrait(backend=backend, id="portrait")
                     yield Static("Other view", id="other")
 
+            def on_portrait_credits_requested(self, event):
+                requests.append((event.image_name, event.preview))
+
         app = NativePortraitApp()
         capture = io.StringIO()
         with patch.object(portraits, "load_portrait", return_value=Image.new("L", (32, 32), 119)), \
@@ -401,6 +410,9 @@ class PortraitWidgetTests(unittest.IsolatedAsyncioTestCase):
                 native = widget.query_one(SixelImage)
                 self.assertGreaterEqual(native.region.height, 8)
                 self.assertIsNotNone(native.image)
+                await pilot.click(native, offset=(2, 2))
+                await pilot.pause()
+                self.assertEqual(requests, [("hinton.png", True)])
                 app.query_one(ContentSwitcher).current = "other"
                 await pilot.pause()
                 self.assertIsNone(native.image)

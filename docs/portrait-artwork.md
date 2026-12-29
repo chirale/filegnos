@@ -6,9 +6,10 @@ documentation has no illustration.
 
 ## Reading the image record
 
-Choose **Image credits & PNG generation** in the footer or the asterisk in
-the caption. Both controls support Tab and Enter. Esc returns to the article
-at the same reading position.
+Click the illustration to open **Image** directly. To start on **Credits**,
+choose **Image credits & PNG generation** in the footer or the asterisk in
+the caption. Both credit controls support Tab and Enter. Esc returns to the
+article at the same reading position.
 
 - **Credits** identifies the original work, creator, copyright notices,
   license or public-domain basis, source addresses and changes. Use

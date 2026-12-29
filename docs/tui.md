@@ -280,9 +280,10 @@ is unchanged, so add `--offline` to browse without connecting. The positional
 indexed path and `--article` are mutually exclusive initial destinations.
 
 Every encyclopedia card has a captioned grayscale illustration. Project
-documents use the full reading area. Choose **Image credits & PNG generation**
-below a card or activate the asterisk at the end of its caption. With a
-keyboard, focus either control with Tab and press Enter.
+documents use the full reading area. Click the illustration to open the
+enlarged **Image** tab. To open **Credits**, choose **Image credits & PNG
+generation** below a card or activate the asterisk at the end of its caption.
+With a keyboard, focus either credit control with Tab and press Enter.
 
 The **Credits** tab lists the work, creator, source addresses, rights and
 changes. **Copy URL** requests a clipboard copy on supported terminals.

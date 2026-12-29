@@ -19,6 +19,7 @@ from typing import Any
 
 from rich.style import Style
 from rich.text import Text
+from textual import events
 from textual.binding import Binding
 from textual.message import Message
 from textual.widgets import Static
@@ -264,12 +265,13 @@ class Portrait(Static):
     """
 
     class CreditsRequested(Message):
-        """Ask the reader to reveal the displayed portrait's local credits."""
+        """Open the displayed image's record, optionally on the enlarged view."""
 
-        def __init__(self, portrait: Portrait):
+        def __init__(self, portrait: Portrait, *, preview: bool = False):
             super().__init__()
             self.portrait = portrait
             self.image_name = portrait.image_name
+            self.preview = preview
 
         @property
         def control(self) -> Portrait:
@@ -378,6 +380,16 @@ class Portrait(Static):
 
     def render(self):
         return ""
+
+    def on_click(self, event: events.Click) -> None:
+        if event.button != 1 or self._image is None or event.widget is None:
+            return
+        # Sixel can deliver clicks from a child of the raster widget. The
+        # caption is its sibling and handles its own credit marker.
+        image = self._native or self._unicode
+        if image is not None and image in event.widget.ancestors_with_self:
+            event.stop()
+            self.post_message(self.CreditsRequested(self, preview=True))
 
     def on_resize(self, event):
         columns = max(1, min(MAX_IMAGE_COLUMNS, self.content_size.width))

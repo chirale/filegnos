@@ -102,7 +102,8 @@ it with `--offline` to read without connecting to the service.
 ## License notices
 
 Filegnos software uses Apache-2.0. Each image has its own source terms.
-Click the caption asterisk or focus the credits link and press Enter.
+Click an illustration to enlarge it. Click the caption asterisk or focus the
+credits link and press Enter to read the attribution.
 The record lets you copy source addresses without leaving the offline Library.
 The optional native renderer **textual-image**, by Simon Hayessen, uses
 **LGPL-3.0-or-later** and remains separately replaceable. The distribution
@@ -144,11 +145,12 @@ class ImageCredits(ModalScreen):
 
     BINDINGS = [("escape", "dismiss", "Close")]
 
-    def __init__(self, article: Article, backend: PortraitBackend, display_mode: str):
+    def __init__(self, article: Article, backend: PortraitBackend, display_mode: str, *, preview: bool = False):
         super().__init__()
         self.article = article
         self.backend = backend
         self.display_mode = display_mode
+        self.initial_tab = "image-tab" if preview else "credits-tab"
 
     @staticmethod
     def _rows(fields):
@@ -166,7 +168,7 @@ class ImageCredits(ModalScreen):
         with Vertical(id="credits-box"):
             yield Static(Text("IMAGE  " + self.article.title, no_wrap=True, overflow="ellipsis"),
                          id="credits-title")
-            with TabbedContent(initial="credits-tab", id="image-tabs"):
+            with TabbedContent(initial=self.initial_tab, id="image-tabs"):
                 with TabPane("Credits", id="credits-tab"):
                     with VerticalScroll(id="credits-record"):
                         yield from self._rows(self.article.portrait_copyright)
@@ -1116,15 +1118,15 @@ class FilegnosApp(App):
     def portrait_credits(self, event):
         event.stop()
         if self.current_article and event.image_name == self.current_article.portrait_image:
-            self.open_image_credits()
+            self.open_image_credits(preview=event.preview)
 
-    def open_image_credits(self):
+    def open_image_credits(self, *, preview: bool = False):
         article = self.current_article
         if not article or not article.portrait_copyright or isinstance(self.screen, ModalScreen):
             return
         portrait = self.query_one("#portrait", Portrait)
         if portrait.image_name == article.portrait_image:
-            self.push_screen(ImageCredits(article, self.portrait_backend, portrait.render_mode))
+            self.push_screen(ImageCredits(article, self.portrait_backend, portrait.render_mode, preview=preview))
 
     def show_engine_article(self, engine):
         article = self.article_by_id.get(engine_article_id(engine))
