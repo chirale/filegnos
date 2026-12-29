@@ -432,9 +432,9 @@ python -m build
 The TUI tests run headlessly with Textual's Pilot and include an actual socket
 service. When the optional dependencies are absent, UI tests skip while the
 stdlib client and library tests still run. A separate CI job installs the TUI
-extra on Python 3.11 and 3.12 on Linux and Windows and Python 3.12 on Mac
-Intel. The full macOS suite uses `uv` and the TUI extra on Python 3.11 and
-3.14 on Apple Silicon. A pseudoterminal test checks the launcher and the Unicode
+extra on Python 3.11 and 3.12 on Linux and Windows and Python 3.12 on macOS.
+The [full macOS suite](validation.md#continuous-integration) uses `uv` and the
+TUI extra on Python 3.11 and 3.14. A pseudoterminal test checks the launcher and the Unicode
 portrait emitted for Apple Terminal. Protocol tests use bounded simulated
 terminal replies and actual Sixel encoding; headless tests do not claim a
 visual certification of every terminal emulator.

@@ -4,6 +4,15 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: macOS runner for all Python versions
+        type: choice
+        default: macos-latest
+        options:
+          - macos-latest
+          - macos-15
+          - macos-26-intel
 
 permissions:
   contents: read
@@ -12,15 +21,15 @@ jobs:
   tui:
     name: Terminal client / ${{ matrix.os }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: ${{ startsWith(matrix.os, 'macos-') && 25 || 10 }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
         python: ['3.11', '3.12']
         include:
-          # The full macOS suite already exercises the 3.11 client on ARM64.
-          - os: macos-26-intel
+          # Pushes use the Intel pool. PRs exercise Apple Silicon.
+          - os: &macos-runner ${{ inputs.macos_runner || (github.event_name == 'push' && 'macos-26-intel') || 'macos-latest' }}
             python: '3.12'
     steps:
       - uses: actions/checkout@v7
@@ -36,15 +45,15 @@ jobs:
   test:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: ${{ startsWith(matrix.os, 'macos-') && 25 || 10 }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os:
+          - ubuntu-latest
+          - *macos-runner
+          - windows-latest
         python: ['3.11', '3.14']
-        include:
-          - os: macos-15
-            python: '3.14'
     steps:
       - uses: actions/checkout@v7
         with:
