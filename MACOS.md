@@ -2,8 +2,9 @@
 
 Agisci come collaudatore di Filegnos. Esegui i controlli qui sotto su un Mac
 e restituisci un rapporto in italiano. Verifica soprattutto l'avvio con un
-solo comando, l'errore `Cannot query` e la gestione del socket Unix. Limitati
-a test e diagnosi. Non modificare i sorgenti, non fare commit o push e non
+solo comando, l'errore `Cannot query`, la gestione del socket Unix,
+l'ingrandimento dei ritratti e l'accesso ai crediti nella Library.
+Limitati a test e diagnosi. Non modificare i sorgenti, non fare commit o push e non
 usare `sudo`. Non avviare scansioni di cartelle personali e non toccare
 l'indice, i socket o i processi Filegnos dell'utente.
 
@@ -73,7 +74,58 @@ fallisce il calcolo dello spazio. Se un test fallisce, ripetilo una volta
 con `.venv/bin/python -B -m unittest -v ID_COMPLETO` e conserva entrambi
 gli esiti. Prosegui con le prove indipendenti.
 
-## 3. Prova il comando in due terminali
+Controlla anche gli esiti di `test_filegnos_credit_links` e
+`test_filegnos_portraits`. Per individuare nel log le prove di apertura
+dell'anteprima, accesso ai crediti e ripristino della posizione, esegui
+
+```sh
+grep -E 'test_image_opens_preview_but_star_and_footer_open_credits|test_mouse_and_keyboard_preserve_reading_position_at_both_sizes|test_credit_marker_supports_mouse_and_enter_in_all_render_paths' "$LAB/tests.log"
+```
+
+Verifica nel JSON che ciascuna delle tre prove risulti `passed`. Un test
+assente o saltato va segnalato. I test automatici simulano le interazioni
+e non certificano la resa grafica del terminale reale.
+
+## 3. Verifica ingrandimento e crediti offline
+
+Nella shell della preparazione, dalla copia in `$LAB/Filegnos test`,
+usa un terminale interattivo con mouse. Annota nome e versione del terminale.
+Inizia con una finestra di 120 colonne per 40 righe.
+
+```sh
+./filegnos.sh --offline --images unicode --article people/yann-lecun
+```
+
+Verifica che la Library mostri **Yann LeCun**. Scorri il testo, se possibile,
+e annota la prima riga visibile. Esegui le prove seguenti chiudendo la
+finestra di dettaglio dopo ogni apertura.
+
+| Azione | Risultato atteso |
+| --- | --- |
+| Clic sinistro al centro del ritratto | Si apre direttamente **Image** con lo stesso ritratto ingrandito. Se supera lo spazio disponibile, puoi scorrerlo. |
+| Clic sull'asterisco alla fine della didascalia | Si apre direttamente **Credits**. Controlla il creatore `EPFL - Alain Herzog`, la dicitura `CC0 1.0` e i riferimenti alla fonte EPFL. |
+| Clic su **Image credits & PNG generation** in fondo alla scheda | Si apre **Credits** anche dopo aver visualizzato l'ingrandimento. Passa a **PNG generation** e controlla `lecun.png`, il campo **Source SHA-256** e la voce **Display**. Torna a **Image** e verifica che il ritratto corrisponda. |
+| Tab fino alla didascalia, poi Invio. Ripeti sul pulsante dei crediti | Entrambi aprono **Credits**. Dopo la chiusura il focus torna al controllo usato. |
+| Chiudi con Esc e, in una prova successiva, con **Close · Esc** | Ritrovi lo stesso articolo alla stessa posizione di lettura. Non si apre alcun browser. |
+
+Ripeti a 80×24 e verifica che l'asterisco e i controlli restino raggiungibili
+anche se devi scorrere il pannello. Esci con F10 o Ctrl+Q. Ripeti le prove
+con il rilevamento automatico e annota il valore effettivo di **Display**
+in **PNG generation** e il motivo indicato accanto alla modalità.
+
+```sh
+./filegnos.sh --offline --images auto --article people/yann-lecun
+test ! -e "$HOME/.filegnos/run/index.sock"
+test ! -e "$HOME/.filegnos/index.sqlite"
+```
+
+Se `auto` seleziona Unicode, indica che la grafica nativa non è stata
+verificata. Il ripiego è previsto con Python 3.11 o un terminale privo di
+supporto grafico. Se manca il mouse, esegui comunque le prove da tastiera
+e segna i clic come **non eseguiti**. Senza terminale interattivo, salta
+le prove manuali e riferisci solo gli esiti automatici.
+
+## 4. Prova il comando in due terminali
 
 Usa due terminali o pseudoterminali interattivi, almeno 80×24. Su alcuni
 Mac i tasti funzione richiedono anche Fn. Per uscire usa F10 o Ctrl+Q.
@@ -144,7 +196,7 @@ Il controllo SQLite deve restituire `ok`. Se un socket rimane, annota
 percorso, permessi ed eventuale processo in ascolto con `lsof "$sock"`.
 Non cancellarlo e non ricostruire l'indice per far passare il test.
 
-## 4. Restituisci il rapporto
+## 5. Restituisci il rapporto
 
 Chiudi le sole sessioni che hai aperto. Lascia log e JSON nella directory
 temporanea e indica i percorsi. Non pubblicare dati personali o log completi.
@@ -152,6 +204,9 @@ Organizza il rapporto nell'ordine seguente.
 
 - versione di macOS, architettura, terminale, Python, SQLite, Textual e SHA
 - tabella con prova, esito (**OK**, **fallita**, **non eseguita**) ed evidenza
+- per i ritratti, indica dimensioni del terminale, modalità richiesta ed
+  effettiva, scheda iniziale osservata per ogni controllo e ripristino
+  di focus e posizione. Separa le osservazioni manuali dai test automatici
 - conteggi della suite, test saltati con motivo e capacità mancanti
 - per ogni errore, comando minimo, risultato atteso, risultato osservato,
   codice di uscita, estratto del log e riproducibilità
