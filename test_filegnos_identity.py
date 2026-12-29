@@ -104,7 +104,7 @@ class ModelIdentityTests(unittest.TestCase):
 
     def test_snapshot_hint_yields_to_declared_safetensors_identity(self):
         properties = {"modelspec.title": "Test Model", "modelspec.architecture": "vision",
-                      "other": "private"}
+                      "other": "unindexed-header-value"}
         data = string(json.dumps({"__metadata__": properties}).encode())
         model = self.write("models--team--example/snapshots/rev/model.safetensors", data)
         unrelated = self.write("models--team--example/download/model.pt", b"")
@@ -117,7 +117,7 @@ class ModelIdentityTests(unittest.TestCase):
         result = self.identity(model)
         self.assertEqual((result["model_name"], result["architecture"]), ("Test Model", "vision"))
         self.assertEqual(result["evidence"], ["header:safetensors"])
-        self.assertNotIn("private", str(self.index.get(model)))
+        self.assertNotIn(properties["other"], str(self.index.get(model)))
 
     def test_mlx_claim_requires_current_explicit_local_evidence(self):
         def tensor(**properties):
@@ -176,7 +176,7 @@ class ModelIdentityTests(unittest.TestCase):
         model = self.blob("a", gguf())
         projector = self.blob("c", gguf(architecture="clip", file_type=32))
         copy = self.write("downloads/blobs/" + model.name, gguf())
-        data = b'{"model_family":"abc","model_type":"8B","file_type":"Q4_0","extra":"private"}'
+        data = b'{"model_family":"abc","model_type":"8B","file_type":"Q4_0","extra":"unindexed-config-value"}'
         config = self.blob("b", data)
         template = self.blob("d", data)
         self.manifest()
@@ -191,7 +191,7 @@ class ModelIdentityTests(unittest.TestCase):
             self.assertEqual((result["architecture"], result["model_name"]), ("abc", "pkg"))
             self.assertEqual((result["variant"], result["quantization"]), ("8B", "Q4_0"))
             self.assertEqual(result, self.index.search(str(model))[0]["model_identity"])
-            self.assertNotIn("private", str(self.index.get(config)))
+            self.assertNotIn(json.loads(data)["extra"], str(self.index.get(config)))
             self.assertEqual(self.index.get(template)["details"]["bytes_read"], 8)
             vision = self.identity(projector)
             self.assertEqual((vision["source"], vision["role"]), ("installed", "projector"))
@@ -255,14 +255,15 @@ class ModelIdentityTests(unittest.TestCase):
         self.assertNotEqual(self.identity(metadata)["source"], "installed")
 
     def test_path_hints_are_independent_of_completeness(self):
-        for name in ("Downloads/m.gguf", "downloads/m.repaired.gguf", ".cache/huggingface/hub/m.gguf",
-                     "misc/m.gguf", "misc/m.gguf.part"):
+        # Keep both spellings in separate trees on case-insensitive volumes.
+        cases = (("Downloads/m.gguf", "download"), ("other/downloads/m.repaired.gguf", "working_copy"),
+                 (".cache/huggingface/hub/m.gguf", "cache"), ("misc/m.gguf", "local"),
+                 ("misc/m.gguf.part", "download"))
+        for name, _ in cases:
             self.write(name, gguf())
         self.index.scan(self.root)
         self.index.enrich()
-        for name, origin in (("Downloads/m.gguf", "download"), ("downloads/m.repaired.gguf", "working_copy"),
-                             (".cache/huggingface/hub/m.gguf", "cache"), ("misc/m.gguf", "local"),
-                             ("misc/m.gguf.part", "download")):
+        for name, origin in cases:
             identity = self.identity(self.root / name)
             self.assertEqual(identity["source"], origin)
             self.assertEqual(identity["download_status"], "incomplete" if name.endswith(".part") else "unknown")

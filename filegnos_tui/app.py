@@ -22,7 +22,7 @@ from filegnos_client import Client, ClientError, RemoteError
 from .library import Article, ImageCredit, engine_article_id, load_articles
 from .presentation import (accounting_note, clean, dump, engine_table, folder, model_label,
                            search_table, size, source_files, source_kind, source_table)
-from .portraits import Portrait, PortraitBackend
+from .portraits import MACOS_PREVIEW, Portrait, PortraitBackend, open_in_preview
 from .records import record_fields
 from .treemap import DiskMap
 
@@ -96,6 +96,8 @@ other terminals show a Unicode rendition of the same image. Use
 see a larger image or review the display mode. Use `--images unicode` to disable
 graphics detection, or `--images sixel` / `--images kitty` to override it.
 Native PNG protocols require Python 3.12+; Python 3.11 uses Unicode.
+Apple Terminal renders the artwork as high-contrast Unicode. On macOS,
+choose **Image → Open PNG in Preview** to see the full-resolution file.
 Use `--article engines/splash` to start on a specific Library card, or combine
 it with `--offline` to read without connecting to the service.
 
@@ -178,6 +180,8 @@ class ImageCredits(ModalScreen):
                         yield Static(Text(f"Display · {self.display_mode}  /  {self.backend.reason}"),
                                      id="portrait-mode")
                 with TabPane("Image", id="image-tab"):
+                    if MACOS_PREVIEW and self.article.portrait_image:
+                        yield Button("Open PNG in Preview", id="open-preview")
                     with VerticalScroll(id="image-preview"):
                         yield Portrait(self.backend, id="preview-art")
             yield Button("Close · Esc", id="close-credits")
@@ -190,10 +194,15 @@ class ImageCredits(ModalScreen):
                 art.set_portrait(self.article.portrait_image, self.article.portrait)
 
     @on(Button.Pressed)
-    def buttons(self, event):
+    async def buttons(self, event):
         event.stop()
         if event.button.id == "close-credits":
             self.dismiss()
+        elif event.button.id == "open-preview":
+            try:
+                await asyncio.to_thread(open_in_preview, self.article.portrait_image)
+            except Exception:
+                self.notify("Could not open this PNG in Preview.", severity="warning")
         elif event.button.has_class("record-link"):
             self.app.copy_to_clipboard(event.button.name)
             self.notify("Source URL copied", timeout=2)
@@ -570,20 +579,24 @@ class FilegnosApp(App):
     def fill_table(self, key, rows, cells, *, labels=None):
         table = self.query_one("#" + key, DataTable)
         table.clear(columns=labels is not None)
-        if labels is not None:
-            table.add_columns(*labels)
         self.rows[key] = rows
-        for number, row in enumerate(cells):
-            values = [Text(clean(cell)) for cell in row]
-            if labels:
-                # Bound descriptive columns, keeping full paths horizontally scrollable.
-                for label, value in zip(labels, values):
+        formatted = [[Text(clean(cell)) for cell in row] for row in cells]
+        if labels is not None:
+            # Textual measures auto-width columns on idle. Size the new page
+            # before its first paint so it can't cache rows clipped to header widths.
+            extra = max(0, self.size.width - 80)
+            for column, label in enumerate(labels):
+                width = Text(label).cell_len
+                for values in formatted:
+                    value = values[column]
                     if label in COLUMN_LIMITS:
-                        extra = max(0, self.size.width - 80)
                         bonus = extra // 2 if label == "Model" else extra // 5
                         value.truncate(COLUMN_LIMITS[label] + bonus, overflow="ellipsis")
                     if label in {"Size", "Files"}:
                         value.justify = "right"
+                    width = max(width, value.cell_len)
+                table.add_column(label, width=width)
+        for number, values in enumerate(formatted):
             table.add_row(*values, key=str(number))
         if key in {"results", "engine-table"}:
             self.show_selection(key)

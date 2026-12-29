@@ -12,7 +12,9 @@ from importlib import import_module
 from importlib.resources import files
 import io
 import os
+from pathlib import Path
 import re
+import subprocess
 import sys
 import time
 from typing import Any
@@ -32,6 +34,10 @@ MAX_REPLY = 4096
 MAX_PNG_BYTES = 8 * 1024 * 1024
 MAX_PNG_PIXELS = 4 * 1024 * 1024
 MAX_IMAGE_COLUMNS = 140
+MACOS_PREVIEW = sys.platform == "darwin"
+# Terminal.app supports xterm's indexed grayscale ramp without 24-bit RGB.
+_INDEXED_GRAY = tuple(f"color({i})" for i in range(232, 256))
+_RGB_GRAY = tuple(f"rgb({v},{v},{v})" for v in range(0, 256, 17))
 _IMAGE_NAME = re.compile(r"(?:content/portraits/)?([a-z0-9][a-z0-9_-]*\.png)\Z")
 _DA = re.compile(r"\x1b\[\?([0-9;]*)c")
 _CELL = re.compile(r"\x1b\[6;(\d+);(\d+)t")
@@ -58,6 +64,10 @@ def _interactive_streams() -> bool:
                 and sys.stdout.fileno() == sys.__stdout__.fileno())
     except (AttributeError, OSError, ValueError):
         return False
+
+
+def _apple_terminal() -> bool:
+    return os.environ.get("TERM_PROGRAM") == "Apple_Terminal" and not os.environ.get("TMUX")
 
 
 def _probe(terminal):
@@ -151,6 +161,13 @@ def prepare_portraits(mode: str = "auto") -> PortraitBackend:
         return PortraitBackend(reason="Unicode display: terminal input/output is redirected or unavailable")
     if mode == "auto" and os.environ.get("TERM", "").lower() == "dumb":
         return PortraitBackend(reason="Unicode display: terminal declares TERM=dumb")
+    if mode == "auto" and _apple_terminal():
+        # Terminal.app cannot interpret Kitty or Sixel. Probing can leave
+        # literal fragments of their escape sequences in the input buffer.
+        reason = "Apple Terminal uses high-contrast Unicode."
+        if MACOS_PREVIEW:
+            reason += " For full resolution choose Image → Open PNG in Preview."
+        return PortraitBackend(reason=reason)
     try:
         terminal = import_module("textual_image._terminal")
         capabilities = _probe(terminal)
@@ -178,12 +195,16 @@ def prepare_portraits(mode: str = "auto") -> PortraitBackend:
         return PortraitBackend(reason="Unicode display: graphics detection or renderer unavailable")
 
 
-def load_portrait(image_name: str):
-    """Decode one bounded PNG from the package, never an arbitrary local path."""
+def _portrait_resource(image_name: str):
     match = _IMAGE_NAME.fullmatch(image_name)
     if not match:
         raise ValueError("Portrait must be a PNG in the bundled portraits directory")
-    resource = files("filegnos_tui").joinpath("content", "portraits", match[1])
+    return files("filegnos_tui").joinpath("content", "portraits", match[1])
+
+
+def load_portrait(image_name: str):
+    """Decode one bounded PNG from the package, never an arbitrary local path."""
+    resource = _portrait_resource(image_name)
     with resource.open("rb") as stream:
         data = stream.read(MAX_PNG_BYTES + 1)
     if len(data) > MAX_PNG_BYTES or not data.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -199,7 +220,22 @@ def load_portrait(image_name: str):
         return original.convert("L")
 
 
-def unicode_portrait(image, columns: int = 30, *, monochrome: bool = False) -> Text:
+def open_in_preview(image_name: str) -> None:
+    """Open only a validated, locally installed portrait after explicit activation."""
+    if not MACOS_PREVIEW:
+        raise OSError("Preview is only available on macOS")
+    path = _portrait_resource(image_name)
+    if (not isinstance(path, Path) or not path.is_file()
+            or any(item.is_symlink() for item in (path, path.parent, path.parent.parent))):
+        raise ValueError("Expected a bundled PNG file")
+    # Keep the byte, pixel and format limits even on a failed inline decode.
+    load_portrait(image_name).close()
+    subprocess.run(["/usr/bin/open", "-b", "com.apple.Preview", str(path.absolute())],
+                   stdin=subprocess.DEVNULL, capture_output=True, timeout=5, check=True)
+
+
+def unicode_portrait(image, columns: int = 30, *, monochrome: bool = False,
+                     apple_terminal: bool = False) -> Text:
     """Render the PNG as grayscale half cells, or shaded glyphs without color."""
     from PIL import Image
 
@@ -207,25 +243,29 @@ def unicode_portrait(image, columns: int = 30, *, monochrome: bool = False) -> T
     sample_height = max(2, min(256, round(columns * image.height / image.width)))
     if sample_height % 2:
         sample_height += 1
+    sampled = image.resize((columns, sample_height // 2 if monochrome else sample_height), Image.Resampling.BOX)
+    if apple_terminal:
+        from PIL import ImageOps
+        # Restore contrast lost when averaging a dithered PNG into a small panel.
+        sampled = ImageOps.autocontrast(sampled, cutoff=1)
     if monochrome:
-        sampled = image.resize((columns, sample_height // 2), Image.Resampling.BOX)
         ramp = "█▓▒░ "
         lines = ["".join(ramp[min(4, sampled.getpixel((x, y)) * 5 // 256)] for x in range(columns))
                  for y in range(sampled.height)]
         return Text("\n".join(lines), style="#161616 on #f0eee6", no_wrap=True)
-    sampled = image.resize((columns, sample_height), Image.Resampling.BOX)
     result = Text(no_wrap=True)
     styles = {}
+    palette = _INDEXED_GRAY if apple_terminal else _RGB_GRAY
+    levels = len(palette) - 1
     for y in range(0, sample_height, 2):
         if y:
             result.append("\n")
         for x in range(columns):
-            top = round(sampled.getpixel((x, y)) / 17) * 17
-            bottom = round(sampled.getpixel((x, y + 1)) / 17) * 17
+            top = round(sampled.getpixel((x, y)) * levels / 255)
+            bottom = round(sampled.getpixel((x, y + 1)) * levels / 255)
             key = top, bottom
             if key not in styles:
-                styles[key] = Style(color=f"rgb({top},{top},{top})",
-                                    bgcolor=f"rgb({bottom},{bottom},{bottom})")
+                styles[key] = Style(color=palette[top], bgcolor=palette[bottom])
             result.append("▀", styles[key])
     return result
 
@@ -314,8 +354,10 @@ class Portrait(Static):
     def _unicode_content(self, *, include_caption=True):
         if self._image is None:
             return Text(self._legacy)
-        result = unicode_portrait(self._image, self._columns,
-                                  monochrome="NO_COLOR" in os.environ or os.environ.get("TERM") == "dumb")
+        apple = _apple_terminal()
+        term = os.environ.get("TERM", "")
+        monochrome = "NO_COLOR" in os.environ or term == "dumb" or (apple and "256color" not in term)
+        result = unicode_portrait(self._image, self._columns, monochrome=monochrome, apple_terminal=apple)
         if self.caption and include_caption:
             result.append("\n\n" + self.caption, style="#333333 on #f0eee6")
             result.no_wrap = False

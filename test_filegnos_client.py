@@ -54,7 +54,8 @@ class ClientConfigurationTests(unittest.TestCase):
 @unittest.skipUnless(unix_available(), "AF_UNIX unavailable")
 class ClientWireTests(unittest.TestCase):
     def setUp(self):
-        base = Path(__file__).resolve().parent if os.name == "nt" else Path("/tmp")
+        # macOS /tmp is a symlink. The extractor rejects any linked ancestor.
+        base = Path(__file__).resolve().parent if os.name == "nt" else Path("/tmp").resolve()
         self.directory = tempfile.TemporaryDirectory(prefix=".fc-", dir=base)
         self.addCleanup(self.directory.cleanup)
         self.home = Path(self.directory.name)

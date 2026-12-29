@@ -102,6 +102,17 @@ assert portraits.PortraitBackend().mode == 'unicode'
                 patch.object(portraits, "import_module", side_effect=AssertionError("unexpected import")):
             self.assertEqual(portraits.prepare_portraits().mode, "unicode")
 
+    def test_apple_terminal_uses_unicode_without_unsupported_queries(self):
+        with patch.object(portraits, "_interactive_streams", return_value=True), \
+                patch.dict(os.environ, {"TERM": "xterm-256color", "TERM_PROGRAM": "Apple_Terminal", "TMUX": ""}), \
+                patch.object(portraits, "MACOS_PREVIEW", True), \
+                patch.object(portraits, "_probe") as probe:
+            backend = portraits.prepare_portraits()
+            self.assertEqual(backend.mode, "unicode")
+            self.assertIn("Apple Terminal", backend.reason)
+            self.assertIn("Open PNG in Preview", backend.reason)
+            probe.assert_not_called()
+
     def test_protocol_selection_and_cache_are_ready_before_widget_import(self):
         terminal = ProbeTerminal("")
         sentinel = object()
@@ -169,7 +180,7 @@ assert portraits.PortraitBackend().mode == 'unicode'
                 patch.object(portraits, "_probe", return_value=caps):
             self.assertEqual(portraits.prepare_portraits().mode, "unicode")
         with patch.object(portraits, "_interactive_streams", return_value=True), \
-                patch.dict(os.environ, {"TERM": "xterm-256color"}), \
+                patch.dict(os.environ, {"TERM": "xterm-256color", "TERM_PROGRAM": ""}), \
                 patch.object(portraits, "import_module", side_effect=ImportError("image package absent")):
             backend = portraits.prepare_portraits()
             self.assertEqual(backend.mode, "unicode")
@@ -227,6 +238,45 @@ class PortraitImageTests(unittest.TestCase):
         self.assertEqual(monochrome.plain.splitlines()[0], "█" * 16)
         self.assertEqual(monochrome.plain.splitlines()[-1], " " * 16)
         self.assertEqual(self.image.tobytes(), original)
+
+    def test_apple_terminal_contrast_survives_small_grayscale_range(self):
+        from PIL import Image
+
+        # A low-contrast image should still be distinguishable after rounding.
+        image = Image.new("L", (16, 16), 122)
+        image.paste(124, (0, 8, 16, 16))
+        with patch.dict(os.environ, {"TERM_PROGRAM": "Apple_Terminal", "TERM": "xterm-256color",
+                                     "TMUX": ""}), App()._context():
+            os.environ.pop("NO_COLOR", None)
+            widget = portraits.Portrait()
+            widget._image = image
+            body = widget._unicode_content()
+            self.assertEqual(body.spans[0].style.color.number, 232)
+            self.assertEqual(body.spans[-1].style.color.number, 255)
+            for name, value in (("NO_COLOR", "1"), ("TERM", "xterm")):
+                with patch.dict(os.environ, {name: value}):
+                    lines = widget._unicode_content().plain.splitlines()
+                    self.assertEqual(lines[0], "█" * 30)
+                    self.assertEqual(lines[-1], " " * 30)
+
+    def test_preview_uses_only_validated_bundled_png_files(self):
+        with patch.object(portraits, "MACOS_PREVIEW", True), patch.object(subprocess, "run") as run:
+            (self.assets / "invalid.png").write_bytes(b"not an image")
+            for name in ("../../fixture.png", "/tmp/fixture.png", "invalid.png", "unknown.png"):
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    portraits.open_in_preview(name)
+            if os.name == "posix":
+                (self.assets / "link.png").symlink_to(self.assets / "fixture.png")
+                with self.assertRaises(ValueError):
+                    portraits.open_in_preview("link.png")
+            run.assert_not_called()
+            portraits.open_in_preview("content/portraits/fixture.png")
+            run.assert_called_once_with(
+                ["/usr/bin/open", "-b", "com.apple.Preview", str(self.assets / "fixture.png")],
+                stdin=subprocess.DEVNULL, capture_output=True, timeout=5, check=True)
+            with patch.object(portraits, "MACOS_PREVIEW", False), self.assertRaises(OSError):
+                portraits.open_in_preview("fixture.png")
+            run.assert_called_once()
 
     @unittest.skipUnless(importlib.util.find_spec("textual_image") is not None,
                          "install textual-image to check Kitty resource cleanup")

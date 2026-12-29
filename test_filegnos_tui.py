@@ -55,7 +55,8 @@ class RecordingServer(IndexServer):
 class TerminalSocketTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         # Windows sockaddr_un has a 108-byte address budget; keep fixture short.
-        base = Path(__file__).resolve().parent if os.name == "nt" else Path("/tmp")
+        # Enrichment also requires real ancestors (/tmp links to /private/tmp on macOS).
+        base = Path(__file__).resolve().parent if os.name == "nt" else Path("/tmp").resolve()
         self.directory = tempfile.TemporaryDirectory(prefix=".ft-", dir=base)
         self.addCleanup(self.directory.cleanup)
         self.home = Path(self.directory.name)
@@ -176,6 +177,19 @@ class TerminalSocketTests(unittest.IsolatedAsyncioTestCase):
             await self.settle(app, pilot)
             self.assertFalse(app.query_one("#source-tools").display)
             self.assertIn("Dependency", self.painted(app))
+
+    async def test_dynamic_columns_fit_content_on_first_paint(self):
+        app = FilegnosApp(client=Client(timeout=2))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.settle(app, pilot)
+            await pilot.press("f4")
+            await self.settle(app, pilot)
+            table = app.query_one("#results", DataTable)
+            # A new page can paint before Textual gets its next idle event.
+            for label, value in (("Model", "Declared Model"), ("Type", "Git + app")):
+                app.fill_table("results", [{"path": "example"}], [(value, "example")],
+                               labels=(label, "Path"))
+                self.assertIn(value, table.render_line(1).text)
 
     async def test_model_identity_and_sizes_are_visible_before_long_paths(self):
         from test_filegnos_identity import gguf

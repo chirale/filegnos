@@ -436,7 +436,7 @@ class PortraitReaderTests(unittest.IsolatedAsyncioTestCase):
     async def test_unavailable_native_renderer_keeps_offline_reader_usable(self):
         with mock.patch("filegnos_tui.portraits._interactive_streams", return_value=True), \
                 mock.patch("filegnos_tui.portraits.import_module", side_effect=ModuleNotFoundError("textual_image")), \
-                mock.patch.dict(os.environ, {"TERM": "xterm-256color"}):
+                mock.patch.dict(os.environ, {"TERM": "xterm-256color", "TERM_PROGRAM": ""}):
             backend = prepare_portraits("auto")
         self.assertEqual(backend.mode, "unicode")
         self.assertIn("renderer unavailable", backend.reason)

@@ -99,6 +99,33 @@ class CreditLinkTests(unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
             self.assertEqual(app.screen.query_one("#image-tabs", TabbedContent).active, "credits-tab")
 
+    async def test_macos_preview_requires_an_explicit_action_and_handles_failure(self):
+        app = FilegnosApp(offline=True, start_article="people/yann-lecun")
+        with mock.patch("filegnos_tui.app.MACOS_PREVIEW", True), \
+                mock.patch("filegnos_tui.app.open_in_preview") as launch:
+            async with app.run_test(size=(80, 24)) as pilot:
+                await self.settle(app, pilot)
+                await pilot.click("#portrait .portrait-unicode", offset=(3, 2))
+                await pilot.pause()
+                screen = app.screen
+                button = screen.query_one("#open-preview", Button)
+                self.assertTrue(button.is_on_screen)
+                launch.assert_not_called()
+                # The second activation shouldn't depend on animation timing.
+                button.active_effect_duration = 0
+                button.focus()
+                await pilot.press("enter")
+                await pilot.pause()
+                launch.assert_called_once_with("content/portraits/lecun.png")
+                launch.side_effect = OSError("Preview unavailable")
+                with mock.patch.object(screen, "notify") as notify:
+                    await pilot.click("#open-preview")
+                    await pilot.pause()
+                    notify.assert_called_once_with("Could not open this PNG in Preview.", severity="warning")
+                self.assertIs(app.screen, screen)
+                await pilot.press("escape")
+                self.assertEqual(app.current_article.id, "people/yann-lecun")
+
     async def test_footer_opens_source_addresses_generation_and_preview(self):
         app = FilegnosApp(offline=True, start_article="models/qwen")
         async with app.run_test(size=(110, 30)) as pilot:
