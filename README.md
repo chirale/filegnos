@@ -60,11 +60,12 @@ uses [setuptools](pyproject.toml). Running from a checkout requires no install.
 For the [terminal atlas](docs/tui.md), install `python -m pip install ".[tui]"`,
 start `python -m filegnos serve`, and run `filegnos-tui` in a second terminal.
 It offers a directory tree, category area map, structured search, engine
-register and an English offline encyclopedia with grayscale PNG portraits,
+register and an English offline encyclopedia with grayscale illustrations,
 automatic terminal graphics detection and Unicode fallback.
 Use `filegnos-tui --offline` to open the library without a running service.
-The library opens on the project README. Its six photo-based portraits have
-contextual captions and separate [image credits](docs/portrait-artwork.md).
+The Library opens on the project README. Each of its 73 encyclopedia cards
+has a captioned illustration. Choose **Image credits & PNG generation** to see
+[attributions, rendering details and a larger view](docs/portrait-artwork.md).
 Use `--images unicode` to skip graphics detection. Native PNG display requires
 Python 3.12+ and a compatible terminal; Python 3.11 uses the Unicode rendition.
 The interface accesses the index exclusively through the socket API; its
@@ -145,7 +146,7 @@ an agent finish a task.
 
 Filegnos software is distributed under the [Apache License 2.0](LICENSE).
 See [NOTICE](NOTICE) and the [original MIT notice](licenses/MIT-SMOA.txt)
-for attribution. The encyclopedia's photo adaptations retain their separate
-[CC BY and CC0 source rights](filegnos_tui/content/portraits/SOURCES.md).
+for attribution. The encyclopedia records the separate
+[CC BY, CC0 and public-domain status of its images](filegnos_tui/content/portraits/SOURCES.md).
 The optional TUI installs separately licensed dependencies, including the
 LGPL renderer described in [dependency notices](licenses/DEPENDENCIES.txt).

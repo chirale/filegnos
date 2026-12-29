@@ -8,13 +8,14 @@ This project originated as a filesystem-index prototype in SMoA
 under the MIT License. The original copyright and permission notice is
 retained in licenses/MIT-SMOA.txt.
 
-The optional terminal encyclopedia includes photographs and pixel-art
-adaptations with separate source rights: CC BY 2.0, CC BY 3.0, or CC0,
-as declared by the supplied sources. The software license does not
-replace those rights. Photograph titles, authors, copyright notices, source
-links, exact license versions and adaptation details are preserved in
+The optional terminal encyclopedia includes illustrations with separate
+source rights. The sources identify CC BY 1.0, 2.0, 3.0 and 4.0 licenses,
+CC0 1.0 dedications and public-domain works. The software license does
+not replace those terms. Titles, authors, copyright notices, source links,
+exact license versions and changes are recorded in
 filegnos_tui/content/portraits/SOURCES.md and
-filegnos_tui/content/portrait-sources.json, and in the relevant article credits.
+filegnos_tui/content/portrait-sources.json. The Library also exposes the
+image record through the caption and the credits link beneath each card.
 
 This notice records attribution and does not modify the license terms.
 

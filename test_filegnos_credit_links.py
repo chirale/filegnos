@@ -1,4 +1,4 @@
-"""Local portrait credit navigation by mouse and keyboard."""
+"""Offline image records, independent of the article's Markdown and history."""
 
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ except ImportError:
 else:
     from textual.containers import VerticalScroll
     from textual.geometry import Region
-    from textual.widgets import Markdown
-    from filegnos_tui.app import FilegnosApp
+    from textual.widgets import Button, Input, Markdown, TabbedContent
+    from filegnos_tui.app import FilegnosApp, ImageCredits
     from filegnos_tui.portraits import Portrait
 
 
@@ -27,18 +27,10 @@ class CreditLinkTests(unittest.IsolatedAsyncioTestCase):
         await app.workers.wait_for_complete()
         await pilot.pause()
 
-    def credit_heading(self, app):
-        headings = [heading for heading in app.query_one("#article", Markdown).query("MarkdownH2")
-                    if str(heading.content).strip() == "* Image copyright"]
-        return headings[-1]
-
-    async def visible_caption(self, app, pilot):
+    async def click_star(self, app, pilot):
         caption = app.query_one("#portrait .portrait-caption")
         caption.scroll_visible(animate=False)
         await pilot.pause()
-        return caption
-
-    async def click_star(self, app, pilot, caption):
         lines = caption.render_lines(Region(0, 0, caption.size.width, caption.size.height))
         stars = [(line.text.rindex("*"), y) for y, line in enumerate(lines) if "*" in line.text]
         self.assertTrue(stars, "The caption marker must be visibly rendered")
@@ -46,137 +38,125 @@ class CreditLinkTests(unittest.IsolatedAsyncioTestCase):
         panel = app.query_one("#portrait-panel")
         self.assertTrue(panel.content_region.contains(caption.region.x + x, caption.region.y + y))
         self.assertTrue(await pilot.click(caption, offset=(x, y)))
-        await self.settle(app, pilot)
+        await pilot.pause()
 
-    def assert_credits_at_top(self, app, heading, portrait_region, panel_offset):
-        reader = app.query_one("#article-reader", VerticalScroll)
-        self.assertGreater(reader.scroll_y, 0)
-        self.assertEqual(heading.region.y, reader.content_region.y)
-        self.assertIs(app.focused, reader)
-        self.assertIs(self.credit_heading(app), heading, "Navigating credits must not rebuild the article")
-        self.assertEqual(app.query_one("#portrait").region, portrait_region)
-        self.assertEqual(app.query_one("#portrait-panel").scroll_offset, panel_offset)
-
-    async def test_mouse_and_enter_reveal_cc_by_and_cc0_credits_at_both_sizes(self):
-        with mock.patch("filegnos_tui.portraits._probe") as probe, \
-                mock.patch("webbrowser.open") as browser:
-            for viewport in ((120, 40), (80, 24)):
-                with self.subTest(viewport=viewport):
-                    app = FilegnosApp(offline=True)
-                    with mock.patch.object(app, "open_url") as open_url:
-                        async with app.run_test(size=viewport) as pilot:
+    async def test_mouse_and_keyboard_preserve_reading_position_at_both_sizes(self):
+        for size in ((120, 40), (80, 24)):
+            with self.subTest(viewport=size):
+                app = FilegnosApp(offline=True)
+                with mock.patch.object(app, "open_url") as browser, mock.patch.object(app, "rpc") as rpc:
+                    async with app.run_test(size=size) as pilot:
+                        await self.settle(app, pilot)
+                        for identifier in ("people/geoffrey-hinton", "people/yann-lecun", "people/alan-turing"):
+                            app.show_article(identifier)
                             await self.settle(app, pilot)
-                            for identifier in ("people/geoffrey-hinton", "people/yann-lecun"):
-                                with self.subTest(article=identifier):
-                                    app.show_article(identifier)
-                                    await self.settle(app, pilot)
-                                    heading = self.credit_heading(app)
-                                    reader = app.query_one("#article-reader", VerticalScroll)
-                                    self.assertEqual(reader.scroll_y, 0)
-                                    caption = await self.visible_caption(app, pilot)
-                                    portrait_region = app.query_one("#portrait").region
-                                    panel_offset = app.query_one("#portrait-panel").scroll_offset
-                                    await self.click_star(app, pilot, caption)
-                                    self.assert_credits_at_top(app, heading, portrait_region, panel_offset)
+                            reader = app.query_one("#article-reader", VerticalScroll)
+                            reader.scroll_end(animate=False)
+                            await pilot.pause()
+                            before = reader.scroll_offset
+                            document = app.query_one("#article", Markdown)
+                            self.assertNotIn("Image copyright", document.source)
+                            await self.click_star(app, pilot)
+                            self.assertIsInstance(app.screen, ImageCredits)
+                            self.assertEqual(app.screen.article.id, identifier)
+                            self.assertEqual(app.screen.query_one("#image-tabs", TabbedContent).active, "credits-tab")
+                            self.assertEqual(len(app.screen.query("#credits-record .record-row")),
+                                             len(app.current_article.portrait_copyright))
+                            await pilot.press("escape")
+                            await pilot.pause()
+                            self.assertEqual(reader.scroll_offset, before)
+                            self.assertIs(document, app.query_one("#article"))
+                            caption = app.query_one("#portrait .portrait-caption")
+                            caption.focus()
+                            await pilot.press("enter")
+                            self.assertIsInstance(app.screen, ImageCredits)
+                            await pilot.click("#close-credits")
+                            await pilot.pause()
+                            self.assertIs(app.focused, caption)
+                            self.assertEqual(reader.scroll_offset, before)
+                            self.assertFalse(app._reading_history)
+                browser.assert_not_called()
+                rpc.assert_not_called()
 
-                                    reader.scroll_home(animate=False)
-                                    caption.focus()
-                                    await pilot.pause()
-                                    portrait_region = app.query_one("#portrait").region
-                                    panel_offset = app.query_one("#portrait-panel").scroll_offset
-                                    await pilot.press("enter")
-                                    await self.settle(app, pilot)
-                                    self.assert_credits_at_top(app, heading, portrait_region, panel_offset)
-                        open_url.assert_not_called()
-            probe.assert_not_called()
-            browser.assert_not_called()
+    async def test_footer_opens_source_addresses_generation_and_preview(self):
+        app = FilegnosApp(offline=True, start_article="models/qwen")
+        async with app.run_test(size=(110, 30)) as pilot:
+            await self.settle(app, pilot)
+            footer = app.query_one("#image-credits", Button)
+            footer.focus()
+            await pilot.press("enter")
+            record = app.screen
+            self.assertIsInstance(record, ImageCredits)
+            link = record.query_one("#credits-record Button.record-link", Button)
+            with mock.patch.object(app, "copy_to_clipboard") as copy:
+                link.focus()
+                await pilot.press("enter")
+                copy.assert_called_once_with(link.name)
+                self.assertEqual(link.name, "https://creativecommons.org/licenses/by/4.0/")
+            tabs = record.query_one("#image-tabs", TabbedContent)
+            tabs.active = "generation-tab"
+            await pilot.pause()
+            self.assertIn("qwen.png", str(record.query_one("#generation-record .record-value").content))
+            self.assertIn(app.portrait_backend.reason, str(record.query_one("#portrait-mode").content))
+            tabs.active = "image-tab"
+            await pilot.pause()
+            preview = record.query_one("#preview-art", Portrait)
+            self.assertEqual(preview.image_name, app.current_article.portrait_image)
+            self.assertGreater(preview.size.width, 40)
+            self.assertGreater(preview.size.height, 5)
+            await pilot.press("escape")
+            await pilot.pause()
+            self.assertIs(app.focused, footer)
+            app.query_one("#article-query", Input).value = "this query cannot match any existing article"
+            await self.settle(app, pilot)
+            self.assertFalse(footer.display)
+            app.open_image_credits()
+            self.assertNotIsInstance(app.screen, ImageCredits)
 
-    async def test_queued_request_does_not_scroll_a_replacement_article(self):
-        app = FilegnosApp(offline=True)
+    async def test_queued_requests_and_missing_metadata_are_harmless(self):
+        app = FilegnosApp(offline=True, start_article="people/geoffrey-hinton")
         async with app.run_test(size=(80, 24)) as pilot:
             await self.settle(app, pilot)
-            app.show_article("people/geoffrey-hinton")
-            old_request = Portrait.CreditsRequested(app.query_one("#portrait", Portrait))
+            stale = Portrait.CreditsRequested(app.query_one("#portrait", Portrait))
             app.show_article("people/yann-lecun")
-            app.post_message(old_request)
+            app.post_message(stale)
             await self.settle(app, pilot)
-            self.assertEqual(app.current_article.id, "people/yann-lecun")
-            self.assertEqual(app.query_one("#article-reader").scroll_y, 0)
-
-            # An unrelated earlier heading must not replace the generated footer target.
-            original = app.article_by_id["people/yann-lecun"]
-            altered = replace(original, body="# Yann LeCun\n\n## \\* Image copyright\n\n"
-                              "An earlier reference heading.\n\n" + original.body)
-            app.article_by_id[original.id] = altered
-            app.show_article(original.id)
+            self.assertNotIsInstance(app.screen, ImageCredits)
+            old = app.current_article
+            app.article_by_id[old.id] = replace(old, portrait_copyright=())
+            app.show_article(old.id)
             await self.settle(app, pilot)
-            headings = [h for h in app.query_one("#article").query("MarkdownH2")
-                        if str(h.content).strip() == "* Image copyright"]
-            self.assertEqual(len(headings), 2)
-            caption = await self.visible_caption(app, pilot)
-            portrait_region = app.query_one("#portrait").region
-            panel_offset = app.query_one("#portrait-panel").scroll_offset
-            await self.click_star(app, pilot, caption)
-            self.assert_credits_at_top(app, headings[-1], portrait_region, panel_offset)
+            self.assertFalse(app.query_one("#image-credits").display)
+            await self.click_star(app, pilot)
+            self.assertNotIsInstance(app.screen, ImageCredits)
 
-    async def test_click_during_pending_markdown_render_waits_without_deadlock(self):
-        app = FilegnosApp(offline=True)
+    async def test_credits_do_not_wait_for_pending_markdown(self):
+        app = FilegnosApp(offline=True, start_article="people/geoffrey-hinton")
         async with app.run_test(size=(80, 24)) as pilot:
             await self.settle(app, pilot)
             markdown = app.query_one("#article", Markdown)
             update = markdown.update
-            started, release, credit_waiting = asyncio.Event(), asyncio.Event(), asyncio.Event()
+            started, release = asyncio.Event(), asyncio.Event()
 
-            async def delayed_update(body):
+            async def delayed(body):
                 started.set()
                 await release.wait()
                 await update(body)
 
-            with mock.patch.object(markdown, "update", side_effect=delayed_update) as updating:
+            with mock.patch.object(markdown, "update", side_effect=delayed):
                 app.show_article("people/yann-lecun")
                 await asyncio.wait_for(started.wait(), 8)
+                try:
+                    await pilot.pause()
+                    self.assertTrue(await pilot.click("#image-credits"))
+                    self.assertIsInstance(app.screen, ImageCredits)
+                    self.assertEqual(app.screen.article.id, "people/yann-lecun")
+                finally:
+                    release.set()
+                await self.settle(app, pilot)
+                await pilot.press("escape")
                 await pilot.pause()
-                caption = await self.visible_caption(app, pilot)
-                portrait_region = app.query_one("#portrait").region
-                panel_offset = app.query_one("#portrait-panel").scroll_offset
-                rendered = app._article_render
-                wait = rendered.wait
-
-                async def observe_wait():
-                    credit_waiting.set()
-                    return await wait()
-
-                with mock.patch.object(rendered, "wait", side_effect=observe_wait):
-                    clicking = asyncio.create_task(self.click_star(app, pilot, caption))
-                    try:
-                        # The real mouse message reaches the app while Markdown
-                        # is still waiting to mount its replacement document.
-                        await asyncio.wait_for(credit_waiting.wait(), 8)
-                    finally:
-                        release.set()
-                    await asyncio.wait_for(clicking, 8)
-                updating.assert_called_once()
-                self.assert_credits_at_top(app, self.credit_heading(app), portrait_region, panel_offset)
-
-    async def test_missing_credit_metadata_or_heading_is_harmless(self):
-        app = FilegnosApp(offline=True)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await self.settle(app, pilot)
-            original = app.article_by_id["people/geoffrey-hinton"]
-            for copyright_note in ("", original.portrait_copyright):
-                with self.subTest(metadata=bool(copyright_note)):
-                    article = replace(original, body="# Missing credits\n\n" + "Readable text.\n\n" * 40,
-                                      portrait_copyright=copyright_note)
-                    app.article_by_id[original.id] = article
-                    app.show_article(original.id)
-                    await self.settle(app, pilot)
-                    caption = await self.visible_caption(app, pilot)
-                    await self.click_star(app, pilot, caption)
-                    self.assertEqual(app.query_one("#article-reader").scroll_y, 0)
-                    caption.focus()
-                    await pilot.press("enter")
-                    await self.settle(app, pilot)
-                    self.assertEqual(app.query_one("#article-reader").scroll_y, 0)
+                self.assertIn("Patterns across the page", markdown.source)
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
 import json
 from pathlib import Path
 import re
@@ -11,14 +12,17 @@ import tempfile
 import unittest
 from unittest import mock
 
-from filegnos_tui.library import Article, engine_article_id, load_articles, producer_for
+from filegnos_tui.library import Article, ImageCredit, engine_article_id, load_articles, producer_for
+
+
+CONTENT = Path(__file__).parent / "filegnos_tui/content"
 
 
 class LibraryTests(unittest.TestCase):
     def test_engine_producers_are_attributed_to_the_exact_dossier(self):
         articles = {article.id: article for article in load_articles()}
         for engine in ("llama.cpp", "ollama", "vllm", "mlx_lm", "unsloth", "dwarfstar",
-                       "omlx", "opencode", "splash"):
+                       "omlx", "opencode", "splash", "whisper.cpp"):
             with self.subTest(engine=engine):
                 article = articles[engine_article_id(engine)]
                 self.assertTrue(article.producer)
@@ -42,16 +46,24 @@ class LibraryTests(unittest.TestCase):
         articles = load_articles()
         by_id = {article.id: article for article in articles}
         self.assertEqual(len(by_id), len(articles))
+        curated = [a for a in articles if a.section != "Project"]
+        self.assertEqual(len(curated), 73)
+        self.assertEqual(len({a.portrait_image for a in curated}), 72)
         self.assertIn("people/geoffrey-hinton", by_id)
         self.assertIn("concepts/transformers", by_id)
         self.assertIn("engines/llama-cpp", by_id)
         for article in articles:
             if article.section == "Project":
+                self.assertEqual(article.portrait_copyright, ())
                 continue
             with self.subTest(article=article.id):
                 self.assertRegex(article.body, r"\]\(https://")
                 self.assertTrue(article.title)
                 self.assertTrue(article.summary)
+                self.assertRegex(article.portrait_image, r"^content/portraits/[a-z0-9_-]+\.png$")
+                self.assertTrue(article.portrait_caption.endswith("*"))
+                self.assertTrue(article.portrait_copyright)
+                self.assertNotIn("Image copyright", article.body)
                 self.assertLessEqual(max(map(len, article.portrait.splitlines()), default=0), 30)
                 for related in article.related:
                     self.assertIn(related, by_id)
@@ -60,10 +72,10 @@ class LibraryTests(unittest.TestCase):
                     self.assertIn(link, by_id)
         for identifier in ("engines/llama-cpp", "people/georgi-gerganov"):
             article = by_id[identifier]
-            self.assertEqual((article.portrait, article.portrait_image,
-                              article.portrait_caption, article.portrait_copyright), ("", "", "", ""))
+            self.assertEqual(article.portrait, "")
+            self.assertEqual(article.portrait_image, f"content/portraits/{identifier.split('/')[-1]}.png")
             self.assertIn("Georgi Gerganov", article.body)
-        self.assertFalse((Path(__file__).parent / "filegnos_tui/content/portraits/gerganov.txt").exists())
+        self.assertFalse((CONTENT / "portraits/gerganov.txt").exists())
         self.assertIn("Editorial icon", by_id["engines/vllm"].portrait)
 
     def test_splash_dossier_identifies_inco_engine_and_official_sources(self):
@@ -79,7 +91,8 @@ class LibraryTests(unittest.TestCase):
         self.assertNotIn("unclassified", article.body)
         self.assertIn("concepts/inference", article.related)
         self.assertIn("Editorial icon", article.portrait)
-        self.assertEqual((article.portrait_image, article.portrait_copyright), ("", ""))
+        self.assertEqual(article.portrait_image, "content/portraits/splash.png")
+        self.assertTrue(article.portrait_copyright)
 
     def test_library_import_does_not_load_ui_server_or_database(self):
         script = (
@@ -100,7 +113,8 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(article.source, "Source")
         self.assertEqual(article.portrait_image, "")
         self.assertEqual(article.portrait_caption, "")
-        self.assertEqual(article.portrait_copyright, "")
+        self.assertEqual(article.portrait_copyright, ())
+        self.assertEqual(article.portrait_generation, ())
 
     def test_portrait_resources_are_optional_shared_and_package_relative(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -124,13 +138,14 @@ class LibraryTests(unittest.TestCase):
                 self.assertTrue(all(article.portrait == "LEGACY ART" for article in before))
                 self.assertTrue(all(article.portrait_image == "" for article in before))
                 self.assertTrue(all(article.portrait_caption == "" for article in before))
+                self.assertTrue(all(article.portrait_copyright == () for article in before))
                 # The loader only resolves resources. PNG decoding/validation is
                 # the optional renderer's responsibility, not a library import.
                 (portraits / "creator.png").write_bytes(b"not decoded by the metadata loader")
                 after = load_articles()
                 self.assertTrue(all(article.portrait_image == "content/portraits/creator.png" for article in after))
                 self.assertTrue(all(article.portrait_caption == "A creator at work." for article in after))
-                self.assertTrue(all(article.portrait_copyright == "" for article in after))
+                self.assertTrue(all(article.portrait_copyright == () for article in after))
                 self.assertEqual([article.body for article in before], [article.body for article in after])
                 self.assertIn("](article:engines/tool)", after[0].body)
                 (portraits / "creator.txt").unlink()
@@ -138,59 +153,72 @@ class LibraryTests(unittest.TestCase):
                 self.assertTrue(all(article.portrait == "" for article in image_only))
                 self.assertTrue(all(article.portrait_image for article in image_only))
 
-    def test_photo_attribution_is_complete_shared_and_last_in_article(self):
-        registry_path = Path(__file__).parent / "filegnos_tui/content/portrait-sources.json"
-        registry = json.loads(registry_path.read_text(encoding="utf-8"))
-        for key in ("hinton", "mccarthy", "fei", "sanfilippo"):
-            with self.subTest(portrait=key), tempfile.TemporaryDirectory() as temporary:
-                package = Path(temporary) / "filegnos_tui"
-                content = package / "content"
-                portraits = content / "portraits"
-                portraits.mkdir(parents=True)
-                source = registry["sources"][key]
-                catalog = [dict(id="people/creator", title="Creator", section="People", summary="Creator",
-                                file="person.md", portrait=key, related=["engines/tool"]),
-                           dict(id="engines/tool", title="Tool", section="Engines", summary="Engine",
-                                file="engine.md", portrait=key, related=["people/creator"])]
-                (content / "catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
-                (content / "portrait-sources.json").write_text(json.dumps(registry), encoding="utf-8")
-                (content / "person.md").write_text("# Creator\n[Tool](../engines/tool)", encoding="utf-8")
-                (content / "engine.md").write_text("# Tool", encoding="utf-8")
-                (portraits / f"{key}.png").write_bytes(b"metadata loader does not decode PNGs")
-                (portraits / f"{key}.txt").write_text("FALLBACK ART", encoding="utf-8")
-                with mock.patch("filegnos_tui.library.files", return_value=package), \
-                        mock.patch("filegnos_tui.library.__file__", str(package / "library.py")):
-                    articles = load_articles()
-                    self.assertEqual(articles[0].portrait_copyright, articles[1].portrait_copyright)
-                    for article in articles:
-                        self.assertEqual(article.portrait_caption, source["caption"] + "*")
-                        self.assertIn("## \\* Image copyright", article.portrait_copyright)
-                        self.assertTrue(article.body.rstrip().endswith(article.portrait_copyright))
-                        self.assertLess(article.body.index("## Continue reading"),
-                                        article.body.index("## \\* Image copyright"))
-                        for expected in (source["author"], source["title"], source["license_name"],
-                                         source["license_url"], source["license_url"] + "legalcode",
-                                         source["changes"], source["source_edits"]):
-                            self.assertIn(expected, article.portrait_copyright)
-                        for link in source["source_links"]:
-                            # Angle destinations preserve parentheses in Commons filenames.
-                            self.assertIn(f"](<{link['url']}>)", article.portrait_copyright)
-                        if source["copyright_notice"]:
-                            self.assertIn(source["copyright_notice"], article.portrait_copyright)
-                        if source.get("source_notes"):
-                            self.assertIn(source["source_notes"], article.portrait_copyright)
-                        self.assertIn("Attribution is required by this license", article.portrait_copyright)
-                    self.assertIn("[Tool](article:engines/tool)", articles[0].body)
-                    (portraits / f"{key}.png").unlink()
-                    for article in load_articles():
-                        self.assertEqual(article.portrait, "FALLBACK ART")
-                        self.assertEqual((article.portrait_image, article.portrait_caption,
-                                          article.portrait_copyright), ("", "", ""))
-                        self.assertNotIn("Image copyright", article.body)
+    def assert_credit_rows(self, article, source):
+        rows = article.portrait_copyright
+        self.assertIsInstance(rows, tuple)
+        self.assertTrue(rows)
+        self.assertEqual(article.portrait_caption, source["caption"] + "*")
+        for row in rows:
+            self.assertTrue(row.label.strip())
+            self.assertTrue(row.value.strip())
+            self.assertIsInstance(row.url, str)
+            if row.url:
+                self.assertRegex(row.url, r"^https?://")
+        for field, label in (("title", "Original work"), ("author", "Creator"), ("date", "Date"),
+                             ("copyright_notice", "Copyright"), ("source_edits", "Source edits"),
+                             ("source_notes", "Notes"), ("changes", "Adaptation")):
+            if source.get(field):
+                self.assertIn(ImageCredit(label, source[field]), rows)
+        for link in source["source_links"]:
+            self.assertIn(ImageCredit("Source", link["label"], link["url"]), rows)
+        rights = source["rights_status"]
+        label = {"cc-by": "License", "cc0": "CC0", "public-domain": "Public domain"}[rights]
+        self.assertIn(ImageCredit(label, source["license_name"], source["license_url"]), rows)
+        if rights in {"cc-by", "cc0"}:
+            self.assertIn(source["license_url"].rstrip("/") + "/legalcode", {r.url for r in rows})
+        attribution = next(row.value for row in rows if row.label == "Attribution")
+        self.assertEqual("Attribution is required" in attribution, rights == "cc-by")
+        self.assertNotIn("Image copyright", article.body)
+        self.assertNotIn(source["changes"], article.body)
+        self.assertNotIn(source["changes"].casefold(), article.search_text)
 
-    def test_public_domain_and_cc0_have_uniform_markers_and_provenance_footers(self):
-        registry_path = Path(__file__).parent / "filegnos_tui/content/portrait-sources.json"
-        registry = json.loads(registry_path.read_text(encoding="utf-8"))
+    def test_shared_attribution_stays_separate_from_article_and_falls_back_to_text(self):
+        registry = json.loads((CONTENT / "portrait-sources.json").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as temporary:
+            package = Path(temporary) / "filegnos_tui"
+            content = package / "content"
+            portraits = content / "portraits"
+            portraits.mkdir(parents=True)
+            catalog = [dict(id="people/creator", title="Creator", section="People", summary="Creator",
+                            file="person.md", portrait="hinton", related=["engines/tool"]),
+                       dict(id="engines/tool", title="Tool", section="Engines", summary="Engine",
+                            file="engine.md", portrait="hinton", portrait_fallback="legacy",
+                            related=["people/creator"])]
+            (content / "catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
+            (content / "portrait-sources.json").write_text(json.dumps(registry), encoding="utf-8")
+            (content / "person.md").write_text("# Creator\n[Tool](../engines/tool)", encoding="utf-8")
+            (content / "engine.md").write_text("# Tool", encoding="utf-8")
+            (portraits / "hinton.png").write_bytes(b"metadata loader does not decode PNGs")
+            (portraits / "hinton.txt").write_text("CREATOR ART", encoding="utf-8")
+            (portraits / "legacy.txt").write_text("TOOL ART", encoding="utf-8")
+            with mock.patch("filegnos_tui.library.files", return_value=package), \
+                    mock.patch("filegnos_tui.library.__file__", str(package / "library.py")):
+                creator, tool = load_articles()
+                self.assertEqual(creator.portrait_copyright, tool.portrait_copyright)
+                self.assert_credit_rows(creator, registry["sources"]["hinton"])
+                self.assertIn("[Tool](article:engines/tool)", creator.body)
+                self.assertIn("## Continue reading", creator.body)
+                (portraits / "hinton.png").unlink()
+                without_png = load_articles()
+                self.assertEqual([a.portrait for a in without_png], ["CREATOR ART", "TOOL ART"])
+                self.assertEqual([a.body for a in without_png], [creator.body, tool.body])
+                for article in without_png:
+                    self.assertEqual((article.portrait_image, article.portrait_caption,
+                                      article.portrait_copyright, article.portrait_generation),
+                                     ("", "", (), ()))
+
+    def test_public_domain_and_cc0_credits_distinguish_dedications_from_status(self):
+        registry = json.loads((CONTENT / "portrait-sources.json").read_text(encoding="utf-8"))
         registry["sources"]["historical"] = {
             "caption": "Historical test portrait.", "title": "Public-domain test fixture",
             "author": "Test photographer", "rights_status": "public-domain",
@@ -198,6 +226,8 @@ class LibraryTests(unittest.TestCase):
             "license_url": "", "source_links": [],
             "source_notes": "Synthetic provenance; not a clearance for a real photograph.",
             "source_edits": "Test source crop.", "changes": "Test grayscale adaptation.",
+            "derivative_file": "historical.png", "original_file": "example.jpg",
+            "original_sha256": "0" * 64,
         }
         with tempfile.TemporaryDirectory() as temporary:
             package = Path(temporary) / "filegnos_tui"
@@ -216,36 +246,85 @@ class LibraryTests(unittest.TestCase):
                     mock.patch("filegnos_tui.library.__file__", str(package / "library.py")):
                 for article in load_articles():
                     source = registry["sources"][article.id]
-                    self.assertEqual(article.portrait_caption, source["caption"] + "*")
-                    self.assertIn("## \\* Image copyright", article.portrait_copyright)
-                    self.assertTrue(article.body.startswith("# Biography\n\n"))
-                    self.assertTrue(article.body.rstrip().endswith(article.portrait_copyright))
-                    for expected in (source["author"], source["title"], source["license_name"],
-                                     source["source_notes"], source["changes"], source["source_edits"]):
-                        self.assertIn(expected, article.portrait_copyright)
-                    for link in source["source_links"]:
-                        self.assertIn(f"](<{link['url']}>)", article.portrait_copyright)
-                    self.assertIn("Credit is retained for provenance", article.portrait_copyright)
-                    self.assertNotIn("Attribution is required", article.portrait_copyright)
+                    self.assert_credit_rows(article, source)
+                    self.assertEqual(article.body, "# Biography")
+                    rows = article.portrait_copyright
+                    self.assertNotIn("License", {row.label for row in rows})
                     if article.id == "historical":
-                        self.assertIn("**Rights status:**", article.portrait_copyright)
-                        self.assertNotIn("**License:**", article.portrait_copyright)
-                        self.assertNotIn("legalcode", article.portrait_copyright)
-                        self.assertNotIn("]()", article.portrait_copyright)
-                    else:
-                        self.assertIn("**Public-domain dedication:**", article.portrait_copyright)
-                        self.assertIn(source["license_url"], article.portrait_copyright)
-                        self.assertIn(source["license_url"] + "legalcode", article.portrait_copyright)
-                        self.assertIn("CC0 does not require attribution", article.portrait_copyright)
+                        self.assertFalse(any(row.url for row in rows))
 
-    def test_photo_registry_records_six_active_sources_and_exact_license_versions(self):
-        content = Path(__file__).parent / "filegnos_tui/content"
-        registry = json.loads((content / "portrait-sources.json").read_text(encoding="utf-8"))
+    def test_catalog_resources_sources_and_prompts_match_the_displayed_credits(self):
+        catalog = json.loads((CONTENT / "catalog.json").read_text(encoding="utf-8"))
+        sources = json.loads((CONTENT / "portrait-sources.json").read_text(encoding="utf-8"))["sources"]
+        assets = json.loads((CONTENT / "portrait-prompts.json").read_text(encoding="utf-8"))["assets"]
+        articles = {a.id: a for a in load_articles() if a.section != "Project"}
+        files = {path.stem for path in (CONTENT / "portraits").glob("*.png")}
+        self.assertEqual(set(sources), files)
+        self.assertEqual({item["portrait"] for item in catalog}, files)
+        self.assertEqual(len(files), 72)
+        self.assertEqual(len({sha256(path.read_bytes()).digest()
+                              for path in (CONTENT / "portraits").glob("*.png")}), len(files))
+        portraits = {key for key, source in sources.items() if source["kind"] == "portrait"}
+        self.assertEqual(portraits, {"hinton", "mccarthy", "fei", "sanfilippo", "lecun", "bengio",
+                                     "aidan-gomez", "ilya-sutskever"})
+        prompts = {asset["name"]: asset for asset in assets}
+        self.assertEqual(len(assets), 8)
+        self.assertEqual(set(prompts), portraits)
+        self.assertEqual(len(files - portraits), 64)
+        self.assertEqual(articles["engines/dwarfstar"].portrait_image,
+                         articles["people/salvatore-sanfilippo"].portrait_image)
+        self.assertEqual(articles["organizations/index"].portrait_image, "content/portraits/organizations.png")
+        self.assertEqual(articles["organizations/deepseek"].portrait_image, "content/portraits/deepseek-org.png")
+        self.assertEqual(articles["models/deepseek"].portrait_image, "content/portraits/deepseek.png")
+        for item in catalog:
+            key = item["portrait"]
+            article = articles[item["id"]]
+            source = sources[key]
+            with self.subTest(article=article.id):
+                expected_id = "people/salvatore-sanfilippo" if article.id == "engines/dwarfstar" else article.id
+                self.assertEqual(source["card_id"], expected_id)
+                self.assertNotIn("portrait_caption", item, "Captions belong in the source registry")
+                self.assertEqual(article.portrait_image, f"content/portraits/{key}.png")
+                self.assertEqual(article.image_kind, source["kind"])
+                self.assertEqual(source["derivative_file"], key + ".png")
+                self.assertRegex(source["original_sha256"], r"^[0-9a-f]{64}$")
+                self.assertGreater(source["original_bytes"], 0)
+                self.assertTrue(source["source_links"])
+                if source["rights_status"] == "cc-by":
+                    self.assertRegex(source["license_url"], r"^https://creativecommons\.org/licenses/by/[1-4]\.0/?$")
+                self.assert_credit_rows(article, source)
+                fallback = CONTENT / "portraits" / (item.get("portrait_fallback", key) + ".txt")
+                if "portrait_fallback" in item or fallback.is_file():
+                    self.assertEqual(article.portrait, fallback.read_text(encoding="utf-8").rstrip())
+                generation = article.portrait_generation
+                self.assertIsInstance(generation, tuple)
+                self.assertIn(ImageCredit("PNG", source["derivative_file"]), generation)
+                self.assertIn(ImageCredit("Original file", source["original_file"]), generation)
+                self.assertIn(ImageCredit("Source SHA-256", source["original_sha256"]), generation)
+                self.assertIn(ImageCredit("Treatment", source["changes"]), generation)
+                method = next(row.value for row in generation if row.label == "Method")
+                displayed = [row.value for row in generation if row.label == "Prompt"]
+                if key in portraits:
+                    self.assertIn("ImageGen", method)
+                    asset = prompts[key]
+                    self.assertEqual(asset["file"], article.portrait_image)
+                    self.assertEqual(asset["source_sha256"], source["original_sha256"])
+                    self.assertEqual(asset["source_file"], source["original_file"])
+                    self.assertTrue(asset["prompt"].strip())
+                    self.assertEqual(displayed, [asset["prompt"]])
+                    self.assertNotIn(asset["prompt"].casefold(), article.search_text)
+                else:
+                    self.assertIn("Direct rendering", method)
+                    self.assertEqual(displayed, [])
+
+    def test_original_six_portraits_keep_their_credits_and_exact_license_versions(self):
+        registry = json.loads((CONTENT / "portrait-sources.json").read_text(encoding="utf-8"))
         sources = registry["sources"]
         expected_rights = {"hinton": "cc-by", "mccarthy": "cc-by", "fei": "cc-by", "sanfilippo": "cc-by",
                            "lecun": "cc0", "bengio": "cc0"}
-        self.assertEqual({key: value["rights_status"] for key, value in sources.items()}, expected_rights)
-        for key, source in sources.items():
+        for key, rights in expected_rights.items():
+            source = sources[key]
+            self.assertEqual(source["rights_status"], rights)
             with self.subTest(portrait=key):
                 self.assertEqual(source["derivative_file"], f"{key}.png")
                 self.assertRegex(source["original_file"], rf"^{key}-original\.(jpg|png)$")
@@ -264,22 +343,18 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(sources["hinton"]["commons_title"],
                          "Geoffrey Hinton - Collision 2023 - Centre Stage RCZ 1307 (cropped)")
         self.assertEqual(sources["fei"]["copyright_notice"], "© ITU/R.Farrell")
-        catalog = json.loads((content / "catalog.json").read_text(encoding="utf-8"))
-        for item in catalog:
-            self.assertNotEqual(item.get("portrait"), "gerganov")
-            if item.get("portrait") in sources:
-                self.assertNotIn("portrait_caption", item, "Photo captions should have one registry source")
 
     def test_copyright_review_keeps_fei_credit_and_turing_text_fallback(self):
-        content = Path(__file__).parent / "filegnos_tui/content"
         articles = {article.id: article for article in load_articles()}
         fei = articles["people/fei-fei-li"]
-        self.assertIn("© ITU/R.Farrell", fei.portrait_copyright)
-        self.assertIn("AI for GOOD Global Summit", fei.portrait_copyright)
+        values = {row.label: row.value for row in fei.portrait_copyright}
+        self.assertEqual(values["Copyright"], "© ITU/R.Farrell")
+        self.assertIn("AI for GOOD Global Summit", values["Original work"])
         turing = articles["people/alan-turing"]
-        self.assertEqual(turing.portrait, (content / "portraits/turing.txt").read_text(encoding="utf-8").rstrip())
-        self.assertEqual((turing.portrait_image, turing.portrait_caption, turing.portrait_copyright), ("", "", ""))
-        self.assertFalse((content / "portraits/turing.png").exists())
+        self.assertEqual(turing.portrait, (CONTENT / "portraits/turing.txt").read_text(encoding="utf-8").rstrip())
+        self.assertEqual(turing.portrait_image, "content/portraits/alan-turing.png")
+        self.assertTrue(turing.portrait_copyright)
+        self.assertFalse((CONTENT / "portraits/turing.png").exists())
 
     def test_portrait_catalog_keys_cannot_escape_bundled_art_directory(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -294,11 +369,14 @@ class LibraryTests(unittest.TestCase):
                 with self.subTest(key=key):
                     (content / "catalog.json").write_text(json.dumps([
                         dict(id="article", title="Article", section="People", summary="Summary",
-                             file="article.md", portrait=key)]), encoding="utf-8")
+                             file="article.md", portrait=key),
+                        dict(id="fallback", title="Fallback", section="People", summary="Summary",
+                             file="article.md", portrait="safe", portrait_fallback=key)]), encoding="utf-8")
                     with mock.patch("filegnos_tui.library.files", return_value=package), \
                             mock.patch("filegnos_tui.library.__file__", str(package / "library.py")):
-                        article = load_articles()[0]
+                        article, fallback = load_articles()
                     self.assertEqual((article.portrait, article.portrait_image, article.portrait_caption), ("", "", ""))
+                    self.assertEqual(fallback.portrait, "")
 
     def test_external_markdown_does_not_supply_portrait_assets(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -310,6 +388,8 @@ class LibraryTests(unittest.TestCase):
             article = next(article for article in load_articles(root) if article.section == "Project")
             self.assertEqual(article.portrait_image, "")
             self.assertEqual(article.portrait_caption, "")
+            self.assertEqual(article.portrait_copyright, ())
+            self.assertEqual(article.portrait_generation, ())
             self.assertIn("![Picture](nearby.png)", article.body)
 
     def test_relative_links_keep_nested_documents_with_duplicate_basenames_distinct(self):

@@ -12,6 +12,15 @@ from urllib.parse import unquote, urlsplit
 
 
 @dataclass(frozen=True)
+class ImageCredit:
+    """One offline field, optionally accompanied by a source address."""
+
+    label: str
+    value: str
+    url: str = ""
+
+
+@dataclass(frozen=True)
 class Article:
     id: str
     title: str
@@ -23,8 +32,10 @@ class Article:
     source: str = ""
     portrait_image: str = ""
     portrait_caption: str = ""
-    portrait_copyright: str = ""
+    portrait_copyright: tuple[ImageCredit, ...] = ()
     producer: str = ""
+    portrait_generation: tuple[ImageCredit, ...] = ()
+    image_kind: str = ""
 
     @property
     def search_text(self) -> str:
@@ -101,8 +112,6 @@ def _article_links(article: Article, titles: dict[str, str]) -> Article:
     if related:
         body = body.rstrip() + "\n\n## Continue reading\n\n"
         body += "\n".join(f"- [{titles[identifier]}](article:{identifier})" for identifier in related) + "\n"
-    if article.portrait_copyright:
-        body = body.rstrip() + "\n\n" + article.portrait_copyright.rstrip() + "\n"
     return replace(article, body=body)
 
 
@@ -113,70 +122,71 @@ def _document(name: str, body: str, source: str) -> Article:
     return Article(identifier, title, "Project", name, body, source=source)
 
 
-def _image_copyright(source: dict) -> str:
-    """Keep attribution and provenance with every displayed photo adaptation."""
-    title = source["title"]
-    copyright_notice = source.get("copyright_notice", "")
-    notice = (" " + copyright_notice
-              if copyright_notice and copyright_notice != source["author"] else "")
-    links = " · ".join(f"[{link['label']}](<{link['url']}>)" for link in source["source_links"])
-    existing = (f"\n\n**Existing source edits:** {source['source_edits']}"
-                if source.get("source_edits") else "")
-    notes = f"\n\n**Source notes:** {source['source_notes']}" if source.get("source_notes") else ""
-    if source["rights_status"] == "public-domain":
-        rights = f"**Rights status:** {source['license_name']}."
-        terms = "Credit is retained for provenance; no attribution requirement is asserted here."
-    else:
-        label = "Public-domain dedication" if source["rights_status"] == "cc0" else "License"
-        rights = (
-            f"**{label}:** [{source['license_name']}]({source['license_url']}) "
-            f"([legal terms]({source['license_url']}legalcode))."
-        )
-        if source["rights_status"] == "cc0":
-            terms = ("Credit is retained for provenance; CC0 does not require attribution. "
-                     "The linked dedication includes its terms and disclaimer of warranties.")
-        else:
-            terms = ("Attribution is required by this license. The original photograph retains its "
-                     "stated license, including the linked disclaimer of warranties.")
-    return (
-        "## \\* Image copyright\n\n"
-        f"**Original photograph:** *{title}*.\n\n"
-        f"**Credit:** {source['author']}.{notice}\n\n"
-        f"{rights}\n\n"
-        f"**Sources:** {links}.{existing}{notes}\n\n"
-        f"**Filegnos adaptation:** {source['changes']}\n\n"
-        f"{terms} No endorsement by the photographer or subject is implied."
-    )
+def _image_copyright(source: dict) -> tuple[ImageCredit, ...]:
+    """Preserve the rights holder, exact terms and provenance outside the article."""
+    status = source["rights_status"]
+    license_url = source.get("license_url", "")
+    labels = {"public-domain": "Public domain", "cc0": "CC0", "cc-by": "License"}
+    rows = [ImageCredit("Original work", source["title"]), ImageCredit("Creator", source["author"])]
+    if source.get("copyright_notice"):
+        rows.append(ImageCredit("Copyright", source["copyright_notice"]))
+    rows.append(ImageCredit(labels[status], source["license_name"], license_url))
+    if status in {"cc-by", "cc0"}:
+        rows.append(ImageCredit("Terms", "Legal text and disclaimer of warranties",
+                                license_url.rstrip("/") + "/legalcode"))
+    rows.extend(ImageCredit("Source", link["label"], link["url"]) for link in source["source_links"])
+    for key, label in (("date", "Date"), ("source_edits", "Source edits"),
+                       ("changes", "Adaptation"), ("source_notes", "Notes")):
+        if source.get(key):
+            rows.append(ImageCredit(label, source[key]))
+    credit = ("Attribution is required by the source license." if status == "cc-by" else
+              "Credit is retained for provenance. No attribution requirement is asserted.")
+    rows.append(ImageCredit("Attribution", credit + " No endorsement by the creator or subject is implied."))
+    return tuple(rows)
 
 
-def _portrait_metadata(content, item: dict, sources: dict) -> tuple[str, str, str, str]:
-    """Resolve bundled art without decoding it or accepting arbitrary paths.
+def _image_generation(source: dict, prompt: str) -> tuple[ImageCredit, ...]:
+    rows = [
+        ImageCredit("PNG", source["derivative_file"]),
+        ImageCredit("Method", "ImageGen · photo-based pixel art" if prompt else
+                    "Direct rendering of the source artwork · no generative model"),
+        ImageCredit("Treatment", source["changes"]),
+        ImageCredit("Original file", source["original_file"]),
+        ImageCredit("Source SHA-256", source["original_sha256"]),
+    ]
+    if prompt:
+        rows.append(ImageCredit("Prompt", prompt))
+    return tuple(rows)
 
-    The logical PNG path is relative to the ``filegnos_tui`` package, so it
-    remains usable for filesystem and zipped resource loaders. The renderer
-    owns image decoding and can fall back to the original terminal artwork.
-    """
+
+def _portrait_metadata(content, item: dict, sources: dict, prompts: dict) -> dict:
+    """Resolve artwork and legacy text independently, without importing a decoder."""
     key = item.get("portrait")
     if not isinstance(key, str) or not _PORTRAIT_KEY.fullmatch(key):
-        return "", "", "", ""
-    portrait = ""
+        return {}
+    fields = {}
+    fallback = item.get("portrait_fallback", key)
+    if isinstance(fallback, str) and _PORTRAIT_KEY.fullmatch(fallback):
+        try:
+            text = content.joinpath("portraits", fallback + ".txt").read_text(encoding="utf-8")
+            fields["portrait"] = text.rstrip()
+        except (OSError, UnicodeError):
+            pass
     try:
-        portrait = content.joinpath("portraits", key + ".txt").read_text(encoding="utf-8").rstrip()
-    except (OSError, UnicodeError):
-        pass
-    try:
-        image_exists = content.joinpath("portraits", key + ".png").is_file()
+        if not content.joinpath("portraits", key + ".png").is_file():
+            return fields
     except OSError:
-        image_exists = False
-    if not image_exists:
-        return portrait, "", "", ""
+        return fields
+    fields["portrait_image"] = f"content/portraits/{key}.png"
     source = sources.get(key)
     if source:
-        return portrait, f"content/portraits/{key}.png", source["caption"] + "*", _image_copyright(source)
-    caption = item.get("portrait_caption", "")
-    if not isinstance(caption, str):
-        caption = ""
-    return portrait, f"content/portraits/{key}.png", caption, ""
+        fields.update(portrait_caption=source["caption"] + "*",
+                      portrait_copyright=_image_copyright(source),
+                      portrait_generation=_image_generation(source, prompts.get(key, "")),
+                      image_kind=source.get("kind", "portrait"))
+    elif isinstance(item.get("portrait_caption"), str):
+        fields["portrait_caption"] = item["portrait_caption"]
+    return fields
 
 
 def _external_documents(directory: Path) -> list[Article]:
@@ -216,26 +226,25 @@ def load_articles(docs_dir: Path | str | None = None) -> list[Article]:
     ``portrait_image`` is a package-relative path to an available bundled PNG;
     it never points into ``docs_dir`` or to a network location. Loading the
     library does not import an image decoder or inspect terminal capabilities.
-    Every registered photograph has a short caption marker referring to its
-    attribution and provenance, appended after the article's related reading.
-    The footer distinguishes CC BY licenses, CC0 dedications and public-domain
-    status without adding attribution requirements to CC0 or public-domain art.
+    Credits and generation details are separate from searchable Markdown.
+    Only the local image record contains source URLs and adaptation metadata.
     """
     content = files("filegnos_tui").joinpath("content")
     catalog = json.loads(content.joinpath("catalog.json").read_text(encoding="utf-8"))
     registry = content.joinpath("portrait-sources.json")
     sources = json.loads(registry.read_text(encoding="utf-8"))["sources"] if registry.is_file() else {}
+    manifest = content.joinpath("portrait-prompts.json")
+    prompts = {entry["name"]: entry["prompt"]
+               for entry in json.loads(manifest.read_text(encoding="utf-8"))["assets"]} if manifest.is_file() else {}
     articles = []
     for item in catalog:
-        portrait, portrait_image, portrait_caption, copyright_note = _portrait_metadata(content, item, sources)
         articles.append(Article(
             id=item["id"], title=item["title"], section=item["section"],
             summary=item["summary"], producer=item.get("producer", ""),
             body=content.joinpath(item["file"]).read_text(encoding="utf-8"),
-            portrait=portrait, related=tuple(item.get("related", ())),
+            related=tuple(item.get("related", ())),
             source=item.get("source", "Bundled Filegnos Gazette"),
-            portrait_image=portrait_image, portrait_caption=portrait_caption,
-            portrait_copyright=copyright_note,
+            **_portrait_metadata(content, item, sources, prompts),
         ))
     if docs_dir is not None:
         articles.extend(_external_documents(Path(docs_dir)))

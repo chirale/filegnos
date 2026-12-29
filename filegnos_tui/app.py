@@ -15,12 +15,11 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.worker import WorkerCancelled, WorkerFailed
 from textual.widgets import (Button, ContentSwitcher, DataTable, Footer, Input,
                              Markdown, Select, Static, TabbedContent, TabPane, Tree)
 
 from filegnos_client import Client, ClientError, RemoteError
-from .library import engine_article_id, load_articles
+from .library import Article, ImageCredit, engine_article_id, load_articles
 from .presentation import (accounting_note, clean, dump, engine_table, folder, model_label,
                            search_table, size, source_files, source_kind, source_table)
 from .portraits import Portrait, PortraitBackend
@@ -85,10 +84,11 @@ The library works offline. Search titles and article text, choose a section,
 and follow internal article or project-document links. **Backspace** or
 **← Back** retraces your steps to the previous article or the open record.
 In the search box, Backspace edits the query. Source URLs are
-displayed for reference; the client never fetches web content. Photo portraits
-are credited grayscale newspaper adaptations. Compatible terminals show PNGs;
-other terminals show a Unicode rendition of the same image. The library
-footer reports the selected display mode. Use `--images unicode` to disable
+displayed for reference; the client never fetches web content. The illustrations use a
+grayscale newspaper style. Compatible terminals show PNGs;
+other terminals show a Unicode rendition of the same image. Use
+**Image credits & PNG generation** below the article to check sources,
+see a larger image or review the display mode. Use `--images unicode` to disable
 graphics detection, or `--images sixel` / `--images kitty` to override it.
 Native PNG protocols require Python 3.12+; Python 3.11 uses Unicode.
 Use `--article engines/splash` to start on a specific Library card, or combine
@@ -96,8 +96,9 @@ it with `--offline` to read without connecting to the service.
 
 ## License notices
 
-Filegnos software uses Apache-2.0; image credits retain each photograph's
-separate terms. Click a caption's asterisk to read those credits.
+Filegnos software uses Apache-2.0. Each image has its own source terms.
+Click the caption asterisk or focus the credits link and press Enter.
+The record lets you copy source addresses without leaving the offline Library.
 The optional native renderer **textual-image**, by Simon Hayessen, uses
 **LGPL-3.0-or-later** and remains separately replaceable. The distribution
 includes `licenses/DEPENDENCIES.txt`, `licenses/LGPL-3.0.txt` and
@@ -133,6 +134,64 @@ class ReadingPosition:
     query: str
     section: str
     scroll_y: float
+
+
+class ImageCredits(ModalScreen):
+    """A self-contained record. Reading credits never navigates the article."""
+
+    BINDINGS = [("escape", "dismiss", "Close")]
+
+    def __init__(self, article: Article, backend: PortraitBackend, display_mode: str):
+        super().__init__()
+        self.article = article
+        self.backend = backend
+        self.display_mode = display_mode
+
+    @staticmethod
+    def _rows(fields):
+        for i, field in enumerate(fields):
+            value = Text(clean(field.value), overflow="fold")
+            if field.url:
+                value.append("\n" + clean(field.url), style="#91e0d3")
+            children = [Static(Text(field.label), classes="record-field"),
+                        Static(value, classes="record-value")]
+            if field.url:
+                children.append(Button("Copy URL", name=field.url, classes="record-link"))
+            yield Horizontal(*children, classes="record-row alternate" if i % 2 else "record-row")
+
+    def compose(self):
+        with Vertical(id="credits-box"):
+            yield Static(Text("IMAGE  " + self.article.title, no_wrap=True, overflow="ellipsis"),
+                         id="credits-title")
+            with TabbedContent(initial="credits-tab", id="image-tabs"):
+                with TabPane("Credits", id="credits-tab"):
+                    with VerticalScroll(id="credits-record"):
+                        yield from self._rows(self.article.portrait_copyright)
+                with TabPane("PNG generation", id="generation-tab"):
+                    with VerticalScroll(id="generation-record"):
+                        yield from self._rows(self.article.portrait_generation)
+                        yield Static(Text(f"Display · {self.display_mode}  /  {self.backend.reason}"),
+                                     id="portrait-mode")
+                with TabPane("Image", id="image-tab"):
+                    with VerticalScroll(id="image-preview"):
+                        yield Portrait(self.backend, id="preview-art")
+            yield Button("Close · Esc", id="close-credits")
+
+    @on(TabbedContent.TabActivated, "#image-tabs")
+    def preview(self, event):
+        if event.pane.id == "image-tab":
+            art = self.query_one("#preview-art", Portrait)
+            if not art.image_name:
+                art.set_portrait(self.article.portrait_image, self.article.portrait)
+
+    @on(Button.Pressed)
+    def buttons(self, event):
+        event.stop()
+        if event.button.id == "close-credits":
+            self.dismiss()
+        elif event.button.has_class("record-link"):
+            self.app.copy_to_clipboard(event.button.name)
+            self.notify("Source URL copied", timeout=2)
 
 
 class Inspector(ModalScreen):
@@ -271,7 +330,6 @@ class FilegnosApp(App):
             if start_article not in self.article_by_id:
                 raise ValueError(f"Unknown Library article ID: {start_article!r}")
         self.current_article = None
-        self._article_render = None
         self._reading_history = deque(maxlen=100)
         self._library_origin = None
         self.start_path = start_path
@@ -393,8 +451,9 @@ class FilegnosApp(App):
                             yield Portrait(self.portrait_backend, id="portrait")
                         with VerticalScroll(id="article-reader"):
                             yield Markdown("Choose a document, an engine, a person or an idea.", id="article", open_links=False)
-                    yield Static("", id="article-source", markup=False)
-                    yield Static("", id="portrait-mode", markup=False)
+                    with Horizontal(id="article-footer"):
+                        yield Button("* Image credits & PNG generation", id="image-credits")
+                        yield Static("", id="article-source", markup=False)
             with VerticalScroll(id="status"):
                 yield Static("CHECKPOINT & SERVICE  /  F8 reconnect · F9 refresh", classes="panel-title")
                 yield Static("Not connected. The encyclopedia is available offline with F6.", id="status-data", markup=False)
@@ -698,6 +757,8 @@ class FilegnosApp(App):
             self.action_view(key[4:])
         elif key == "parent":
             self.action_up()
+        elif key == "image-credits":
+            self.open_image_credits()
         elif key == "library-back":
             self.library_back()
         elif key == "inspect-current" and self.current_path:
@@ -993,9 +1054,10 @@ class FilegnosApp(App):
         else:
             self.query_one("#article-title", Static).update("No matching articles")
             self.query_one("#article-summary", Static).update("")
-            self._article_render = self.render_article("Try a shorter query or another section.")
+            self.render_article("Try a shorter query or another section.")
             self.query_one("#portrait", Portrait).set_portrait(None)
             self.query_one("#portrait-panel").display = False
+            self.query_one("#image-credits").display = False
             self.query_one("#article-source", Static).update("")
 
     def show_article(self, article_id, anchor="", *, scroll_y=0):
@@ -1014,9 +1076,11 @@ class FilegnosApp(App):
         portrait.set_portrait(article.portrait_image, article.portrait, article.portrait_caption)
         self.query_one("#portrait-panel").display = bool(article.portrait_image or article.portrait)
         self.query_one("#portrait-panel", VerticalScroll).scroll_home(animate=False)
-        self.query_one("#portrait-mode", Static).update(self.portrait_backend.reason)
+        self.query_one("#portrait-panel").set_class(article.image_kind == "diagram", "figure")
+        self.query_one("#image-credits").display = bool(article.portrait_copyright)
+        self.query_one("#article-source").set_class(bool(article.portrait_copyright), "with-credits")
         body = article.body.partition("\n")[2] if article.body.startswith("# ") else article.body
-        self._article_render = self.render_article(body, anchor, scroll_y)
+        self.render_article(body, anchor, scroll_y)
         self.query_one("#article-source", Static).update(clean(article.source))
 
     @work(exclusive=True, group="article")
@@ -1031,29 +1095,18 @@ class FilegnosApp(App):
             self.call_after_refresh(reader.scroll_to, y=scroll_y, animate=False, immediate=True)
 
     @on(Portrait.CreditsRequested, "#portrait")
-    async def portrait_credits(self, event):
+    def portrait_credits(self, event):
         event.stop()
-        article, rendered = self.current_article, self._article_render
-        if (not article or not article.portrait_copyright or not rendered
-                or event.image_name != article.portrait_image):
-            return
-        try:
-            await rendered.wait()
-        except (WorkerCancelled, WorkerFailed):
-            return
-        self.call_after_refresh(self._scroll_portrait_credits, article, rendered)
+        if self.current_article and event.image_name == self.current_article.portrait_image:
+            self.open_image_credits()
 
-    def _scroll_portrait_credits(self, article, rendered):
-        # A queued click must not target an article selected in the meantime.
-        if (self.current_article is not article or self._article_render is not rendered
-                or self.query_one("#portrait", Portrait).image_name != article.portrait_image):
+    def open_image_credits(self):
+        article = self.current_article
+        if not article or not article.portrait_copyright or isinstance(self.screen, ModalScreen):
             return
-        headings = [heading for heading in self.query_one("#article", Markdown).query("MarkdownH2")
-                    if str(heading.content).strip() == "* Image copyright"]
-        if headings:
-            reader = self.query_one("#article-reader", VerticalScroll)
-            reader.focus(scroll_visible=False)
-            reader.scroll_to_widget(headings[-1], top=True, animate=False, immediate=True)
+        portrait = self.query_one("#portrait", Portrait)
+        if portrait.image_name == article.portrait_image:
+            self.push_screen(ImageCredits(article, self.portrait_backend, portrait.render_mode))
 
     def show_engine_article(self, engine):
         article = self.article_by_id.get(engine_article_id(engine))

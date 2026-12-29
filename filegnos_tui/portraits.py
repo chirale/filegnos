@@ -30,6 +30,7 @@ PROBE_TIMEOUT = 0.6
 MAX_REPLY = 4096
 MAX_PNG_BYTES = 8 * 1024 * 1024
 MAX_PNG_PIXELS = 4 * 1024 * 1024
+MAX_IMAGE_COLUMNS = 140
 _IMAGE_NAME = re.compile(r"(?:content/portraits/)?([a-z0-9][a-z0-9_-]*\.png)\Z")
 _DA = re.compile(r"\x1b\[\?([0-9;]*)c")
 _CELL = re.compile(r"\x1b\[6;(\d+);(\d+)t")
@@ -201,8 +202,8 @@ def unicode_portrait(image, columns: int = 30, *, monochrome: bool = False) -> T
     """Render the PNG as grayscale half cells, or shaded glyphs without color."""
     from PIL import Image
 
-    columns = max(1, min(64, columns))
-    sample_height = max(2, min(128, round(columns * image.height / image.width)))
+    columns = max(1, min(MAX_IMAGE_COLUMNS, columns))
+    sample_height = max(2, min(256, round(columns * image.height / image.width)))
     if sample_height % 2:
         sample_height += 1
     if monochrome:
@@ -379,7 +380,7 @@ class Portrait(Static):
         return ""
 
     def on_resize(self, event):
-        columns = max(1, min(64, self.content_size.width))
+        columns = max(1, min(MAX_IMAGE_COLUMNS, self.content_size.width))
         if columns != self._columns:
             self._columns = columns
             if self._image is not None:

@@ -207,25 +207,22 @@ later navigation and filtering do not return to it. Service connection behavior
 is unchanged, so add `--offline` to browse without connecting. The positional
 indexed path and `--article` are mutually exclusive initial destinations.
 
-Six local PNG portraits adapt the supplied CC0 and CC BY
-photographs into monochrome 1990s newspaper pixel art. Captions describe the
-subject and occasion. Every photograph caption ends with an asterisk pointing
-to the image credits at the bottom of the article. That section gives the
-source's CC BY license, CC0 dedication or declared public-domain status, along
-with provenance and adaptation details; rights labels do not appear in captions.
-Click the caption's `*` to jump directly to those credits. Keyboard users can
-focus the caption with Tab and press Enter. The article receives focus for
-continued reading, while the portrait stays in place. Links use light text
-on a dark background, including when hovered.
-Georgi Gerganov and the llama.cpp dossier have no portrait, including in Unicode
-mode. Alan Turing uses a text illustration; his photographic adaptation is
-excluded pending rights clarification. Other engine and concept cards retain
-their text illustrations.
-The package includes the [adaptation prompts and rights records](portrait-artwork.md).
-The original photographs are archived separately. Image licenses remain
-separate from the software license, and the adaptations do not imply endorsement.
+Every encyclopedia card has a captioned grayscale illustration. Project
+documents use the full reading area. Choose **Image credits & PNG generation**
+below a card or activate the asterisk at the end of its caption. With a
+keyboard, focus either control with Tab and press Enter.
 
-#### Portrait rendering
+The **Credits** tab lists the work, creator, source addresses, rights and
+changes. **Copy URL** requests a clipboard copy on supported terminals.
+**PNG generation** shows the rendering method, source hash, display mode and,
+for portraits, the prompt. **Image** opens a larger view that can scroll.
+Esc closes the record and restores the reading position. Filtering searches
+the article text without matching credits or prompts.
+
+The [artwork guide](portrait-artwork.md) explains the sources, rendering
+process and the use of contextual illustrations for some people and tools.
+
+#### Image rendering
 
 With **Python 3.12+**, the `tui` extra installs `textual-image` for native
 PNG graphics. Python 3.11 remains supported and renders the PNGs as Unicode
@@ -254,13 +251,13 @@ Importing the library, `--help`, and headless tests never query the terminal.
 
 The overrides are for a compatible terminal which does not answer detection
 correctly. They cannot add a missing protocol to a terminal. The selected
-mode and detection explanation appear below the article.
+mode and detection explanation appear under **PNG generation**.
 
 All rendering converts the source to neutral grayscale. Unicode mode uses
 grayscale half-block cells from the **same PNG**, so the subject stays the same.
 `NO_COLOR` or `TERM=dumb` uses shaded Unicode characters. If a PNG cannot be
 read, or Pillow is unavailable in a manually assembled environment, the
-original text portrait remains available. Image reads are limited to bundled
+original text illustration is used when one is available. Image reads are limited to bundled
 resources; Markdown cannot cause external image downloads or open arbitrary
 image paths.
 

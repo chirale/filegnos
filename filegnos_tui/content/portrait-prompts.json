@@ -1,7 +1,7 @@
 {
   "generator": "Built-in image_gen",
   "mode": "Photo-based style-transfer edit with referenced_image_paths; no CLI fallback",
-  "notes": "The original photographs are archived separately, byte for byte. Source filenames are relative to that archive. See portrait-sources.json and portraits/SOURCES.md for rights and attribution. The renderer converts the adapted PNGs to neutral L grayscale. The Turing adaptation and its prompt are excluded from distribution pending review.",
+  "notes": "The asset list covers the eight photo-based portraits only. Diagrams, screenshots and other illustrations are rendered directly from the credited works without a generative model. The two disputed Turing photographs are excluded. The Turing article uses a diagram of the imitation game.",
   "assets": [
     {
       "name": "hinton",
@@ -50,6 +50,22 @@
       "source_sha256": "46d632dc12b9685cd0ab2c004c8acd40ca575f36a211457e3f8b69e1648c536f",
       "source_rights_record": "portrait-sources.json#/sources/sanfilippo",
       "prompt": "Use case: identity-preserve plus style-transfer. Asset type: a single square PNG portrait for the Filegnos encyclopedia. The attached photograph is the EDIT TARGET and sole identity reference. Convert the actual person in this photo into original early-1990s newspaper pixel art inspired by the grayscale newspapers of SimCity 2000. Preserve the subject's exact recognizable facial structure, age, hairstyle, glasses/facial hair when present, clothing and the direction/tilt of the head. Do not replace the face with a generic face or an imagined likeness, do not beautify or rejuvenate. Crop to a square head-and-shoulders bust with all hair and chin intact and a small clear margin. Replace the event background with flat pale gray paper; exclude podium logos and background lettering through the crop. Render on a logical 192x192 pixel grid with crisp stepped edges, hand-clustered pixels and restrained ordered dithering in 16 PURE NEUTRAL GRAY tones (R=G=B throughout, no sepia or color tint). Black ink to white paper, no smooth airbrush shading or blur. No added text, names, lettering, frame, logo, watermark or UI. Deliver one square image. Keep the source's thick curly dark hair, dark rectangular glasses, short beard and moustache, plaid collared shirt over a dark T-shirt and small shirt microphone. Preserve the source's slightly downward gaze and speaking expression. Crop to the head and shoulders, excluding the hands."
+    },
+    {
+      "name": "aidan-gomez",
+      "file": "content/portraits/aidan-gomez.png",
+      "source_file": "aidan-gomez-original.jpg",
+      "source_sha256": "6cd0225a3f36ad20f1cbc79ed90122e944a6a7e2ed072af32fbe8d4e44ac3f3a",
+      "source_rights_record": "portrait-sources.json#/sources/aidan-gomez",
+      "prompt": "Use case: style-transfer. Adapt this specific source photograph into a square head-and-shoulders grayscale pixel-art portrait for the Filegnos offline encyclopedia. Preserve the subject’s exact identity, pose, face, age, distinctive hair, expression and orientation. Match the early 1990s newspaper-style pixel illustrations of a vintage city simulator. Precise stepped pixel clusters at a logical 192x192 resolution, restrained ordered dither, engraved halftone shadows, sixteen neutral gray tones from charcoal black to paper white, strictly R=G=B. Plain light neutral paper background. Allow a small clear margin above the hair and keep the whole head and chin. No other people, text, logo, borders, watermarks or UI. Do not invent details or beautify. Aidan Gomez speaking at Collision in the original photograph. Preserve round glasses, shoulder-length dark hair, short beard, dark T-shirt and microphone. Omit the distant stage, signage and gesturing hand."
+    },
+    {
+      "name": "ilya-sutskever",
+      "file": "content/portraits/ilya-sutskever.png",
+      "source_file": "ilya-sutskever-original.jpg",
+      "source_sha256": "60441aa19a41c73d9e6cab13ab03b3426d68eae2e927fadc851ffa1ebed19a62",
+      "source_rights_record": "portrait-sources.json#/sources/ilya-sutskever",
+      "prompt": "Use case: style-transfer. Adapt this specific source photograph into a square head-and-shoulders grayscale pixel-art portrait for the Filegnos offline encyclopedia. Preserve the subject’s exact identity, pose, face, age, distinctive hair, expression and orientation. Match the early 1990s newspaper-style pixel illustrations of a vintage city simulator. Precise stepped pixel clusters at a logical 192x192 resolution, restrained ordered dither, engraved halftone shadows, sixteen neutral gray tones from charcoal black to paper white, strictly R=G=B. Plain light neutral paper background. Allow a small clear margin above the hair and keep the whole head and chin. No other people, text, logo, borders, watermarks or UI. Do not invent details or beautify. Ilya Sutskever at Stanford in the source photograph. Preserve the left-facing profile, short tousled hair, shape of nose, serious expression, slightly forward-leaning pose, V-neck T-shirt and clip microphone. Omit chairs and the other attendees."
     }
   ]
 }

@@ -23,7 +23,8 @@ else:
     from textual.containers import VerticalScroll
     from textual.widgets import ContentSwitcher, Input, Markdown
     from filegnos_tui.app import FilegnosApp
-    from filegnos_tui.portraits import Portrait, PortraitBackend, prepare_portraits
+    from filegnos_tui.library import load_articles
+    from filegnos_tui.portraits import Portrait, PortraitBackend, load_portrait, prepare_portraits
 
 try:
     from PIL import Image
@@ -205,6 +206,16 @@ asyncio.run(check())
 
 @unittest.skipUnless(textual is not None, "Install filegnos[tui] for terminal UI tests")
 class PortraitReaderTests(unittest.IsolatedAsyncioTestCase):
+    @unittest.skipUnless(Image is not None, "Pillow is required to decode packaged PNG portraits")
+    def test_every_registered_image_decodes_within_the_terminal_renderer_limits(self):
+        names = {a.portrait_image for a in load_articles() if a.section != "Project"}
+        self.assertEqual(len(names), 72)
+        for name in sorted(names):
+            with self.subTest(image=name), load_portrait(name) as image:
+                self.assertEqual(image.mode, "L")
+                darkest, lightest = image.getextrema()
+                self.assertLess(darkest, lightest, "Image rendered as a solid rectangle")
+
     async def settle(self, app, pilot):
         for _ in range(2):
             await pilot.pause()
@@ -348,6 +359,9 @@ class PortraitReaderTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(app.current_article.portrait_caption, portrait.content.plain)
                 self.assertIn("Geoffrey Hinton", portrait.content.plain)
                 self.assertNotIn("Symbolic portrait", portrait.content.plain)
+                self.assertTrue(app.query_one("#image-credits").display)
+                self.assertFalse(app.screen.query("#portrait-mode"))
+                self.assertNotIn("Image copyright", app.query_one("#article", Markdown).source)
                 self.assertTrue(panel.display)
                 self.assert_visible_portrait(portrait, panel, app)
                 self.assert_visible_paragraphs(app, reader)
@@ -358,13 +372,31 @@ class PortraitReaderTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(portrait.display)
                 self.assertIsNone(portrait._image)
                 self.assertEqual(portrait.image_name, "")
+                self.assertFalse(app.query_one("#image-credits").display)
                 self.assertGreater(reader.region.width, with_portrait)
                 self.assertTrue(app.query_one("#article", Markdown).query("MarkdownParagraph"))
                 app.show_article("people/geoffrey-hinton")
                 await self.settle(app, pilot)
                 self.assertTrue(panel.display)
                 self.assertIsNotNone(portrait._image)
+                self.assertTrue(app.query_one("#image-credits").display)
                 self.assert_visible_portrait(portrait, panel, app)
+
+    async def test_unavailable_png_decoder_preserves_legacy_art_and_independent_credits(self):
+        with mock.patch("filegnos_tui.portraits.load_portrait", side_effect=ValueError("Invalid PNG")):
+            app = FilegnosApp(offline=True, start_article="people/alan-turing")
+            async with app.run_test(size=(80, 24)) as pilot:
+                await self.settle(app, pilot)
+                portrait = app.query_one("#portrait", Portrait)
+                self.assertIsNone(portrait._image)
+                self.assertEqual(portrait.image_name, "content/portraits/alan-turing.png")
+                self.assertIn("ALAN TURING", portrait.content.plain)
+                self.assertTrue(app.query_one("#image-credits").display)
+                app.show_article("concepts/qat")
+                await self.settle(app, pilot)
+                self.assertNotIn("ALAN TURING", portrait.content.plain)
+                self.assertEqual(portrait.image_name, "content/portraits/qat.png")
+                self.assertTrue(app.query_one("#image-credits").display)
 
     @unittest.skipUnless(Image is not None, "Pillow is required to decode packaged PNG portraits")
     async def test_article_scroll_keeps_portrait_fixed_and_small_layout_readable(self):

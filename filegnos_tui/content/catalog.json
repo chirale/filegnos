@@ -5,6 +5,7 @@
     "producer": "Georgi Gerganov",
     "section": "Engines",
     "summary": "Small native tools, a broad community.",
+    "portrait": "llama-cpp",
     "related": [
       "people/georgi-gerganov",
       "concepts/gguf",
@@ -21,10 +22,11 @@
     "portrait": "ollama",
     "related": [
       "concepts/inference",
-      "engines/llama-cpp"
+      "engines/llama-cpp",
+      "tools/lm-studio",
+      "engines/opencode"
     ],
-    "file": "engines/ollama.md",
-    "portrait_caption": "Local model serving."
+    "file": "engines/ollama.md"
   },
   {
     "id": "engines/vllm",
@@ -32,13 +34,13 @@
     "producer": "UC Berkeley's Sky Computing Lab",
     "section": "Engines",
     "summary": "Serving many requests makes memory a scheduling problem.",
-    "portrait": "lab",
+    "portrait": "vllm",
+    "portrait_fallback": "lab",
     "related": [
       "concepts/kv-cache",
       "concepts/inference"
     ],
-    "file": "engines/vllm.md",
-    "portrait_caption": "A research workstation."
+    "file": "engines/vllm.md"
   },
   {
     "id": "engines/mlx-lm",
@@ -46,15 +48,15 @@
     "producer": "Apple",
     "section": "Engines",
     "summary": "Language-model tools built on Apple's MLX framework.",
-    "portrait": "lab",
+    "portrait": "mlx-lm",
+    "portrait_fallback": "lab",
     "related": [
       "engines/omlx",
       "concepts/inference",
       "concepts/quantization",
       "concepts/mlx"
     ],
-    "file": "engines/mlx-lm.md",
-    "portrait_caption": "A research workstation."
+    "file": "engines/mlx-lm.md"
   },
   {
     "id": "engines/unsloth",
@@ -62,13 +64,14 @@
     "producer": "Daniel Han and Michael Han",
     "section": "Engines",
     "summary": "Fine-tuning and inference tools from two brothers.",
-    "portrait": "han",
+    "portrait": "unsloth",
+    "portrait_fallback": "han",
     "related": [
       "concepts/inference",
-      "concepts/quantization"
+      "concepts/quantization",
+      "concepts/lora"
     ],
-    "file": "engines/unsloth.md",
-    "portrait_caption": "Collaborative model development."
+    "file": "engines/unsloth.md"
   },
   {
     "id": "engines/dwarfstar",
@@ -90,14 +93,14 @@
     "producer": "Jun Kim",
     "section": "Engines",
     "summary": "MLX-based serving with batching and cache management.",
-    "portrait": "jun",
+    "portrait": "omlx",
+    "portrait_fallback": "jun",
     "related": [
       "engines/mlx-lm",
       "concepts/kv-cache",
       "concepts/mlx"
     ],
-    "file": "engines/omlx.md",
-    "portrait_caption": "Local inference on a workstation."
+    "file": "engines/omlx.md"
   },
   {
     "id": "engines/opencode",
@@ -105,13 +108,13 @@
     "producer": "Anomaly",
     "section": "Engines",
     "summary": "A coding-agent client, not an inference engine.",
-    "portrait": "terminal",
+    "portrait": "opencode",
+    "portrait_fallback": "terminal",
     "related": [
       "concepts/inference",
       "engines/dwarfstar"
     ],
-    "file": "engines/opencode.md",
-    "portrait_caption": "A computing terminal."
+    "file": "engines/opencode.md"
   },
   {
     "id": "engines/splash",
@@ -119,14 +122,28 @@
     "producer": "Inco AI",
     "section": "Engines",
     "summary": "Local Apple silicon inference from Inco AI.",
-    "portrait": "lab",
+    "portrait": "splash",
+    "portrait_fallback": "lab",
     "related": [
       "concepts/inference",
       "concepts/kv-cache",
       "concepts/evidence"
     ],
-    "file": "engines/splash.md",
-    "portrait_caption": "Local inference research."
+    "file": "engines/splash.md"
+  },
+  {
+    "id": "engines/whisper-cpp",
+    "title": "whisper.cpp",
+    "producer": "Georgi Gerganov",
+    "section": "Engines",
+    "summary": "A native implementation of Whisper for local speech recognition.",
+    "portrait": "whisper-cpp",
+    "related": [
+      "people/georgi-gerganov",
+      "concepts/autoregressive-models",
+      "engines/llama-cpp"
+    ],
+    "file": "engines/whisper-cpp.md"
   },
   {
     "id": "people/geoffrey-hinton",
@@ -137,7 +154,8 @@
     "related": [
       "people/yann-lecun",
       "people/yoshua-bengio",
-      "concepts/neural-networks"
+      "concepts/neural-networks",
+      "people/nick-frosst"
     ],
     "file": "people/geoffrey-hinton.md"
   },
@@ -146,7 +164,8 @@
     "title": "Alan Turing",
     "section": "People",
     "summary": "An operational question about machine intelligence.",
-    "portrait": "turing",
+    "portrait": "alan-turing",
+    "portrait_fallback": "turing",
     "related": [
       "concepts/timeline",
       "people/john-mccarthy"
@@ -199,7 +218,8 @@
     "portrait": "fei",
     "related": [
       "people/yann-lecun",
-      "concepts/timeline"
+      "concepts/timeline",
+      "people/alex-krizhevsky"
     ],
     "file": "people/fei-fei-li.md"
   },
@@ -208,9 +228,11 @@
     "title": "Georgi Gerganov",
     "section": "People",
     "summary": "Bringing native inference tools to ordinary machines.",
+    "portrait": "georgi-gerganov",
     "related": [
       "engines/llama-cpp",
-      "concepts/quantization"
+      "concepts/quantization",
+      "engines/whisper-cpp"
     ],
     "file": "people/georgi-gerganov.md"
   },
@@ -227,11 +249,64 @@
     "file": "people/salvatore-sanfilippo.md"
   },
   {
+    "id": "people/nick-frosst",
+    "title": "Nick Frosst",
+    "section": "People",
+    "summary": "How the parts of an object can agree about the whole.",
+    "portrait": "nick-frosst",
+    "related": [
+      "people/geoffrey-hinton",
+      "people/aidan-gomez",
+      "organizations/cohere"
+    ],
+    "file": "people/nick-frosst.md"
+  },
+  {
+    "id": "people/aidan-gomez",
+    "title": "Aidan N. Gomez",
+    "section": "People",
+    "summary": "Two papers from 2017 explored attention and the memory cost of training.",
+    "portrait": "aidan-gomez",
+    "related": [
+      "concepts/transformers",
+      "people/nick-frosst",
+      "organizations/cohere"
+    ],
+    "file": "people/aidan-gomez.md"
+  },
+  {
+    "id": "people/alex-krizhevsky",
+    "title": "Alex Krizhevsky",
+    "section": "People",
+    "summary": "From tiny labeled pictures to a thousand ImageNet categories.",
+    "portrait": "alex-krizhevsky",
+    "related": [
+      "people/fei-fei-li",
+      "people/ilya-sutskever",
+      "people/geoffrey-hinton"
+    ],
+    "file": "people/alex-krizhevsky.md"
+  },
+  {
+    "id": "people/ilya-sutskever",
+    "title": "Ilya Sutskever",
+    "section": "People",
+    "summary": "An early translation experiment found a surprising use for word order.",
+    "portrait": "ilya-sutskever",
+    "related": [
+      "people/alex-krizhevsky",
+      "concepts/autoregressive-models",
+      "people/geoffrey-hinton"
+    ],
+    "file": "people/ilya-sutskever.md"
+  },
+  {
     "id": "concepts/transformers",
     "title": "Transformers",
     "section": "Concepts",
     "summary": "Attention connects positions; layers build representations.",
-    "portrait": "transformer",
+    "portrait": "transformers",
+    "portrait_fallback": "transformer",
     "related": [
       "concepts/attention",
       "concepts/kv-cache",
@@ -239,56 +314,58 @@
       "concepts/model-weights",
       "concepts/tensors"
     ],
-    "file": "concepts/transformers.md",
-    "portrait_caption": "An attention network."
+    "file": "concepts/transformers.md"
   },
   {
     "id": "concepts/attention",
     "title": "Attention",
     "section": "Concepts",
     "summary": "Choose which representations to combine.",
-    "portrait": "transformer",
+    "portrait": "attention",
+    "portrait_fallback": "transformer",
     "related": [
       "concepts/transformers",
-      "people/yoshua-bengio"
+      "people/yoshua-bengio",
+      "people/aidan-gomez"
     ],
-    "file": "concepts/attention.md",
-    "portrait_caption": "An attention network."
+    "file": "concepts/attention.md"
   },
   {
     "id": "concepts/inference",
     "title": "Inference and training",
     "section": "Concepts",
     "summary": "Using learned parameters is different from learning them.",
-    "portrait": "terminal",
+    "portrait": "inference",
+    "portrait_fallback": "terminal",
     "related": [
       "concepts/neural-networks",
       "concepts/kv-cache",
-      "engines/vllm"
+      "engines/vllm",
+      "concepts/model"
     ],
-    "file": "concepts/inference.md",
-    "portrait_caption": "A computing terminal."
+    "file": "concepts/inference.md"
   },
   {
     "id": "concepts/quantization",
     "title": "Quantization",
     "section": "Concepts",
     "summary": "Read block encodings and estimate how many bits each weight needs.",
-    "portrait": "tensor",
+    "portrait": "quantization",
+    "portrait_fallback": "tensor",
     "related": [
       "concepts/qat",
       "concepts/gguf",
       "concepts/parameters",
       "engines/llama-cpp"
     ],
-    "file": "concepts/quantization.md",
-    "portrait_caption": "Tensor data."
+    "file": "concepts/quantization.md"
   },
   {
     "id": "concepts/qat",
     "title": "Quantization-aware training (QAT)",
     "section": "Concepts",
     "summary": "How simulated rounding during training prepares weights for export.",
+    "portrait": "qat",
     "related": [
       "concepts/quantization",
       "concepts/fine-tuning",
@@ -301,6 +378,7 @@
     "title": "Model weights",
     "section": "Concepts",
     "summary": "How learned numbers affect a prediction and where they live on disk.",
+    "portrait": "model-weights",
     "related": [
       "concepts/tensors",
       "concepts/parameters",
@@ -313,6 +391,7 @@
     "title": "Tensors",
     "section": "Concepts",
     "summary": "Use a shape and a data type to count values and estimate storage.",
+    "portrait": "tensors",
     "related": [
       "concepts/model-weights",
       "concepts/safetensors",
@@ -326,6 +405,7 @@
     "title": "Model parameters and size labels",
     "section": "Concepts",
     "summary": "Read size labels, estimate storage and distinguish total, active and effective counts.",
+    "portrait": "parameters",
     "related": [
       "concepts/mixture-of-experts",
       "concepts/quantization",
@@ -339,6 +419,7 @@
     "title": "Mixture of experts (MoE)",
     "section": "Concepts",
     "summary": "How a router chooses which weights to use for each token.",
+    "portrait": "mixture-of-experts",
     "related": [
       "concepts/parameters",
       "concepts/inference",
@@ -351,6 +432,7 @@
     "title": "Decoding model variants",
     "section": "Concepts",
     "summary": "Separate a model's size, training history and release labels from its current encoding.",
+    "portrait": "model-variants",
     "related": [
       "concepts/parameters",
       "concepts/fine-tuning",
@@ -364,10 +446,12 @@
     "title": "Fine-tuning and instruction variants",
     "section": "Concepts",
     "summary": "Recognize Base, Instruct, IT, Chat and LoRA labels.",
+    "portrait": "fine-tuning",
     "related": [
       "concepts/parameters",
       "concepts/qat",
-      "engines/unsloth"
+      "engines/unsloth",
+      "concepts/lora"
     ],
     "file": "concepts/fine-tuning.md"
   },
@@ -376,48 +460,51 @@
     "title": "The KV cache",
     "section": "Concepts",
     "summary": "Remember previous attention work while generating.",
-    "portrait": "tensor",
+    "portrait": "kv-cache",
+    "portrait_fallback": "tensor",
     "related": [
       "concepts/attention",
       "engines/vllm",
-      "engines/omlx"
+      "engines/omlx",
+      "concepts/autoregressive-models"
     ],
-    "file": "concepts/kv-cache.md",
-    "portrait_caption": "Tensor data."
+    "file": "concepts/kv-cache.md"
   },
   {
     "id": "concepts/embeddings",
     "title": "Embeddings",
     "section": "Concepts",
     "summary": "Represent an item as a vector learned for a task.",
-    "portrait": "tensor",
+    "portrait": "embeddings",
+    "portrait_fallback": "tensor",
     "related": [
       "people/yoshua-bengio",
-      "concepts/transformers"
+      "concepts/transformers",
+      "organizations/cohere"
     ],
-    "file": "concepts/embeddings.md",
-    "portrait_caption": "Tensor data."
+    "file": "concepts/embeddings.md"
   },
   {
     "id": "concepts/gguf",
     "title": "GGUF",
     "section": "Concepts",
     "summary": "Read model names, architecture, quantization and shard numbers in a GGUF file.",
-    "portrait": "tensor",
+    "portrait": "gguf",
+    "portrait_fallback": "tensor",
     "related": [
       "concepts/quantization",
       "concepts/parameters",
       "concepts/file-hashes",
       "concepts/safetensors"
     ],
-    "file": "concepts/gguf.md",
-    "portrait_caption": "Tensor data."
+    "file": "concepts/gguf.md"
   },
   {
     "id": "concepts/safetensors",
     "title": "Safetensors",
     "section": "Concepts",
     "summary": "Find tensors, optional model titles and the other shards of a download.",
+    "portrait": "safetensors",
     "related": [
       "concepts/gguf",
       "concepts/model-stores",
@@ -431,6 +518,7 @@
     "title": "MLX",
     "section": "Concepts",
     "summary": "How Apple’s array framework and an MLX LM model export fit together.",
+    "portrait": "mlx",
     "related": [
       "engines/mlx-lm",
       "concepts/safetensors",
@@ -444,6 +532,7 @@
     "title": "ONNX",
     "section": "Concepts",
     "summary": "A computation graph can refer to weights stored in separate files.",
+    "portrait": "onnx",
     "related": [
       "concepts/checkpoint",
       "concepts/inference",
@@ -456,6 +545,7 @@
     "title": "PyTorch files (.pt and .pth)",
     "section": "Concepts",
     "summary": "Distinguish model state from Python path configuration.",
+    "portrait": "pytorch",
     "related": [
       "concepts/checkpoint",
       "concepts/safetensors",
@@ -468,10 +558,12 @@
     "title": "Model checkpoints (.ckpt)",
     "section": "Concepts",
     "summary": "What a saved training step can contain, from weights to optimizer state.",
+    "portrait": "checkpoint",
     "related": [
       "concepts/pytorch",
       "concepts/safetensors",
-      "concepts/file-hashes"
+      "concepts/file-hashes",
+      "concepts/checkpoints"
     ],
     "file": "concepts/checkpoint.md"
   },
@@ -480,11 +572,13 @@
     "title": "Model stores, manifests and blobs",
     "section": "Concepts",
     "summary": "Trace an Ollama tag or a Hugging Face snapshot back to its files.",
+    "portrait": "model-stores",
     "related": [
       "engines/ollama",
       "concepts/gguf",
       "concepts/safetensors",
-      "concepts/file-hashes"
+      "concepts/file-hashes",
+      "tools/lm-studio"
     ],
     "file": "concepts/model-stores.md"
   },
@@ -493,6 +587,7 @@
     "title": "File and tensor hashes",
     "section": "Concepts",
     "summary": "Use SHA-256 to compare whole files, tensor data and schemas.",
+    "portrait": "file-hashes",
     "related": [
       "concepts/model-stores",
       "concepts/gguf",
@@ -505,37 +600,38 @@
     "title": "Neural networks",
     "section": "Concepts",
     "summary": "Layers of learned transformations.",
-    "portrait": "transformer",
+    "portrait": "neural-networks",
+    "portrait_fallback": "transformer",
     "related": [
       "people/geoffrey-hinton",
       "people/yann-lecun",
       "concepts/inference",
       "concepts/model-weights"
     ],
-    "file": "concepts/neural-networks.md",
-    "portrait_caption": "An attention network."
+    "file": "concepts/neural-networks.md"
   },
   {
     "id": "concepts/timeline",
     "title": "A short AI timeline",
     "section": "Concepts",
     "summary": "Milestones, not a single straight road.",
-    "portrait": "terminal",
+    "portrait": "timeline",
+    "portrait_fallback": "terminal",
     "related": [
       "people/alan-turing",
       "people/john-mccarthy",
       "people/fei-fei-li",
       "concepts/transformers"
     ],
-    "file": "concepts/timeline.md",
-    "portrait_caption": "A computing terminal."
+    "file": "concepts/timeline.md"
   },
   {
     "id": "concepts/evidence",
     "title": "Reading the evidence",
     "section": "Concepts",
     "summary": "An inventory is a record of observations.",
-    "portrait": "terminal",
+    "portrait": "evidence",
+    "portrait_fallback": "terminal",
     "related": [
       "engines/splash",
       "concepts/gguf",
@@ -543,19 +639,20 @@
       "concepts/file-hashes",
       "concepts/source-code"
     ],
-    "file": "concepts/evidence.md",
-    "portrait_caption": "A computing terminal."
+    "file": "concepts/evidence.md"
   },
   {
     "id": "concepts/file-formats",
     "title": "File formats and detection",
     "section": "Concepts",
     "summary": "How suffixes, MIME types and header checks lead to a classification.",
+    "portrait": "file-formats",
     "related": [
       "concepts/evidence",
       "concepts/executables",
       "concepts/manifests",
-      "concepts/source-code"
+      "concepts/source-code",
+      "concepts/onnx"
     ],
     "file": "concepts/file-formats.md"
   },
@@ -564,6 +661,7 @@
     "title": "Executables, libraries and scripts",
     "section": "Concepts",
     "summary": "Recognize ELF, Mach-O, PE and interpreter signatures.",
+    "portrait": "executables",
     "related": [
       "concepts/inference",
       "concepts/file-formats",
@@ -576,6 +674,7 @@
     "title": "Project manifests and package metadata",
     "section": "Concepts",
     "summary": "How project names, dependencies and version information reach the index.",
+    "portrait": "manifests",
     "related": [
       "concepts/source-code",
       "concepts/model-stores",
@@ -588,6 +687,7 @@
     "title": "Source code and Git projects",
     "section": "Concepts",
     "summary": "Follow source files through repositories, applications, dependencies and caches.",
+    "portrait": "source-code",
     "related": [
       "concepts/manifests",
       "concepts/executables",
@@ -596,10 +696,91 @@
     "file": "concepts/source-code.md"
   },
   {
+    "id": "concepts/model",
+    "title": "Model",
+    "section": "Concepts",
+    "summary": "What a trained system learns, and what it needs to run.",
+    "portrait": "model",
+    "related": [
+      "concepts/checkpoints",
+      "concepts/neural-networks",
+      "concepts/inference",
+      "tools/lm-studio"
+    ],
+    "file": "concepts/model.md"
+  },
+  {
+    "id": "concepts/checkpoints",
+    "title": "Checkpoints, weights and model files",
+    "section": "Concepts",
+    "summary": "Several files can hold one set of learned weights.",
+    "portrait": "checkpoints",
+    "related": [
+      "concepts/model",
+      "concepts/gguf",
+      "concepts/lora",
+      "concepts/checkpoint"
+    ],
+    "file": "concepts/checkpoints.md"
+  },
+  {
+    "id": "concepts/autoregressive-models",
+    "title": "Autoregressive models",
+    "section": "Concepts",
+    "summary": "Each choice becomes part of the next prediction.",
+    "portrait": "autoregressive-models",
+    "related": [
+      "concepts/diffusion-models",
+      "concepts/kv-cache",
+      "engines/whisper-cpp"
+    ],
+    "file": "concepts/autoregressive-models.md"
+  },
+  {
+    "id": "concepts/diffusion-models",
+    "title": "Diffusion models",
+    "section": "Concepts",
+    "summary": "Learning to reverse a gradual loss of information.",
+    "portrait": "diffusion-models",
+    "related": [
+      "concepts/autoregressive-models",
+      "concepts/latent-diffusion",
+      "concepts/transformers"
+    ],
+    "file": "concepts/diffusion-models.md"
+  },
+  {
+    "id": "concepts/latent-diffusion",
+    "title": "Latent diffusion",
+    "section": "Concepts",
+    "summary": "A smaller representation leaves fewer locations to denoise.",
+    "portrait": "latent-diffusion",
+    "related": [
+      "concepts/diffusion-models",
+      "models/stable-diffusion",
+      "tools/comfyui"
+    ],
+    "file": "concepts/latent-diffusion.md"
+  },
+  {
+    "id": "concepts/lora",
+    "title": "LoRA and adapters",
+    "section": "Concepts",
+    "summary": "A small set of changes can travel separately from the base model.",
+    "portrait": "lora",
+    "related": [
+      "concepts/checkpoints",
+      "engines/unsloth",
+      "tools/fooocus"
+    ],
+    "file": "concepts/lora.md"
+  },
+  {
     "id": "models/gemma",
     "title": "Gemma",
     "section": "Model families",
     "summary": "Why Gemma 3 mixes attention spans and Gemma 4 can carry two size labels.",
+    "portrait": "gemma",
     "related": [
       "concepts/attention",
       "concepts/parameters",
@@ -612,10 +793,12 @@
     "title": "Qwen",
     "section": "Model families",
     "summary": "Read the architecture behind a Qwen checkpoint and the VL suffix on a release.",
+    "portrait": "qwen",
     "related": [
       "concepts/attention",
       "concepts/mixture-of-experts",
-      "models/clip"
+      "models/clip",
+      "organizations/alibaba"
     ],
     "file": "models/qwen.md"
   },
@@ -624,6 +807,7 @@
     "title": "Llama",
     "section": "Model families",
     "summary": "Meta's language models, a shared GGUF architecture and the llama.cpp runtime.",
+    "portrait": "llama",
     "related": [
       "engines/llama-cpp",
       "concepts/transformers",
@@ -636,10 +820,12 @@
     "title": "DeepSeek",
     "section": "Model families",
     "summary": "Why R1 can appear alongside a Qwen or Llama architecture.",
+    "portrait": "deepseek",
     "related": [
       "models/qwen",
       "models/llama",
-      "concepts/fine-tuning"
+      "concepts/fine-tuning",
+      "organizations/deepseek"
     ],
     "file": "models/deepseek.md"
   },
@@ -648,10 +834,12 @@
     "title": "Mistral and Mixtral",
     "section": "Model families",
     "summary": "How a router changes the work done for each token.",
+    "portrait": "mistral",
     "related": [
       "concepts/mixture-of-experts",
       "models/llama",
-      "concepts/parameters"
+      "concepts/parameters",
+      "organizations/mistral-ai"
     ],
     "file": "models/mistral.md"
   },
@@ -660,6 +848,7 @@
     "title": "Phi",
     "section": "Model families",
     "summary": "Why a Phi-4 Mini release can carry a phi3 architecture label.",
+    "portrait": "phi",
     "related": [
       "concepts/transformers",
       "concepts/parameters",
@@ -672,11 +861,149 @@
     "title": "CLIP and multimodal projectors",
     "section": "Model families",
     "summary": "How CLIP pairs pictures with words and why a projector can carry the clip label.",
+    "portrait": "clip",
     "related": [
       "concepts/embeddings",
       "models/qwen",
-      "engines/llama-cpp"
+      "engines/llama-cpp",
+      "models/stable-diffusion"
     ],
     "file": "models/clip.md"
+  },
+  {
+    "id": "models/stable-diffusion",
+    "title": "Stable Diffusion and SDXL",
+    "section": "Model families",
+    "summary": "How a prompt guides an image, with an optional second pass in SDXL.",
+    "portrait": "stable-diffusion",
+    "related": [
+      "concepts/latent-diffusion",
+      "tools/fooocus",
+      "tools/comfyui"
+    ],
+    "file": "models/stable-diffusion.md"
+  },
+  {
+    "id": "tools/fooocus",
+    "title": "Fooocus",
+    "producer": "lllyasviel",
+    "section": "Tools",
+    "summary": "A preset can change which checkpoint an image generator needs.",
+    "portrait": "fooocus",
+    "related": [
+      "models/stable-diffusion",
+      "tools/comfyui",
+      "concepts/lora"
+    ],
+    "file": "tools/fooocus.md"
+  },
+  {
+    "id": "tools/comfyui",
+    "title": "ComfyUI",
+    "producer": "Comfy Org",
+    "section": "Tools",
+    "summary": "A saved graph describes which operations to run and how to connect them.",
+    "portrait": "comfyui",
+    "related": [
+      "models/stable-diffusion",
+      "tools/diffusers",
+      "concepts/checkpoints"
+    ],
+    "file": "tools/comfyui.md"
+  },
+  {
+    "id": "tools/diffusers",
+    "title": "Hugging Face Diffusers",
+    "producer": "Hugging Face",
+    "section": "Tools",
+    "summary": "A pipeline assembles components that can be stored and reused separately.",
+    "portrait": "diffusers",
+    "related": [
+      "concepts/latent-diffusion",
+      "concepts/checkpoints",
+      "models/stable-diffusion"
+    ],
+    "file": "tools/diffusers.md"
+  },
+  {
+    "id": "tools/lm-studio",
+    "title": "LM Studio",
+    "producer": "Element Labs, Inc.",
+    "section": "Tools",
+    "summary": "A downloaded model and a loaded model answer different inventory questions.",
+    "portrait": "lm-studio",
+    "related": [
+      "engines/llama-cpp",
+      "engines/mlx-lm",
+      "engines/ollama"
+    ],
+    "file": "tools/lm-studio.md"
+  },
+  {
+    "id": "organizations/index",
+    "title": "AI labs and model developers",
+    "section": "Organizations",
+    "summary": "A field guide to the names behind model families and files.",
+    "portrait": "organizations",
+    "related": [
+      "organizations/cohere",
+      "organizations/mistral-ai",
+      "organizations/alibaba",
+      "organizations/deepseek"
+    ],
+    "file": "organizations/index.md"
+  },
+  {
+    "id": "organizations/cohere",
+    "title": "Cohere",
+    "section": "Organizations",
+    "summary": "Finding a passage, ranking it, and writing an answer are separate jobs.",
+    "portrait": "cohere",
+    "related": [
+      "people/nick-frosst",
+      "people/aidan-gomez",
+      "concepts/embeddings",
+      "organizations/index"
+    ],
+    "file": "organizations/cohere.md"
+  },
+  {
+    "id": "organizations/mistral-ai",
+    "title": "Mistral AI",
+    "section": "Organizations",
+    "summary": "A router chooses two of eight experts at each layer in Mixtral 8x7B.",
+    "portrait": "mistral-ai",
+    "related": [
+      "organizations/index",
+      "concepts/model",
+      "concepts/quantization"
+    ],
+    "file": "organizations/mistral-ai.md"
+  },
+  {
+    "id": "organizations/alibaba",
+    "title": "Alibaba",
+    "section": "Organizations",
+    "summary": "Qwen and Wan illustrate how much a family name can leave open.",
+    "portrait": "alibaba",
+    "related": [
+      "organizations/deepseek",
+      "concepts/diffusion-models",
+      "organizations/index"
+    ],
+    "file": "organizations/alibaba.md"
+  },
+  {
+    "id": "organizations/deepseek",
+    "title": "DeepSeek",
+    "section": "Organizations",
+    "summary": "A distilled model can carry the names of two research teams.",
+    "portrait": "deepseek-org",
+    "related": [
+      "organizations/alibaba",
+      "concepts/checkpoints",
+      "concepts/quantization"
+    ],
+    "file": "organizations/deepseek.md"
   }
 ]

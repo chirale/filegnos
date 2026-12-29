@@ -9,8 +9,8 @@ description = "Persistent semantic filesystem index with incremental analysis, t
 readme = "README.md"
 requires-python = ">=3.11"
 # Distribution-wide expression: Filegnos code, retained SMoA notice and bundled
-# photograph rights. Optional dependencies are installed separately.
-license = "Apache-2.0 AND MIT AND CC-BY-2.0 AND CC-BY-3.0 AND CC0-1.0"
+# illustration rights. Optional dependencies are installed separately.
+license = "Apache-2.0 AND MIT AND CC-BY-1.0 AND CC-BY-2.0 AND CC-BY-3.0 AND CC-BY-4.0 AND CC0-1.0"
 license-files = ["LICENSE", "NOTICE", "licenses/*.txt", "filegnos_tui/content/portraits/SOURCES.md"]
 dependencies = []
 classifiers = [

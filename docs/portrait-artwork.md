@@ -1,112 +1,57 @@
-# Newspaper portrait artwork
+# Gazette illustrations
 
-The encyclopedia includes six PNG adaptations of photographs. The
-[source records](../filegnos_tui/content/portraits/SOURCES.md) identify
-the originals by filenames ending in `-original` before the extension.
-A separate archive preserves the original files and their embedded metadata.
-The terminal atlas needs only the packaged adaptations.
+The 73 encyclopedia cards use 72 local PNGs. The DwarfStar dossier and
+Salvatore Sanfilippo’s biography share a portrait and attribution. Project
+documentation has no illustration.
 
-Each photograph was inspected and edited with the built-in **image_gen** tool,
-one call per asset. No CLI/API fallback was used. The output follows the source
-person's appearance, pose, hairstyle and clothing; it is a stylized adaptation,
-not an archival photograph. No SimCity game artwork was copied.
+## Reading the image record
 
-## Art direction and prompts
+Choose **Image credits & PNG generation** in the footer or the asterisk in
+the caption. Both controls support Tab and Enter. Esc returns to the article
+at the same reading position.
 
-The common art direction is an early-1990s newspaper illustration inspired
-by the grayscale newspaper look of SimCity 2000: square head-and-shoulders
-portraits, crisp pixel clusters, ordered
-dithering, restrained halftone shadows and a light paper background. Prompts
-request a logical 192-pixel composition, neutral grays, no text and no logos.
+- **Credits** identifies the original work, creator, copyright notices,
+  license or public-domain basis, source addresses and changes. Use
+  **Copy URL** to request a clipboard copy on compatible terminals.
+- **PNG generation** identifies the source file by name and SHA-256 digest.
+  It includes the rendering method, any image-generation prompt and the
+  terminal display mode.
+- **Image** shows a larger, scrollable version of the same PNG. This is
+  especially useful for diagrams with labels.
 
-The generated PNGs are preserved at their output resolution, including
-generation provenance metadata. Their RGB encoding can contain small channel
-differences. The renderer converts them to `L`
-grayscale before either native protocol encoding or Unicode rendering,
-so all displayed output is strictly neutral. The files are never modified
-by the running application.
+The client reads these records offline. It never requests an external image
+or opens a browser when you view the credits.
 
-The complete final prompt, input filename and original-file SHA-256 for each
-adaptation are recorded in
-[`portrait-prompts.json`](../filegnos_tui/content/portrait-prompts.json).
-The structured source, license and credit records live in
-[`portrait-sources.json`](../filegnos_tui/content/portrait-sources.json).
-These records and the six adaptations are included in the wheel and source
-distribution. Original photographs are excluded from both packages; their
-filenames and hashes identify the separately archived source material.
+## How images are prepared
 
-## Assets
+Eight square portraits use the built-in ImageGen tool to adapt photographs
+into grayscale newspaper pixel art. Each preserves the person’s pose and
+distinctive features. The [prompt manifest](../filegnos_tui/content/portrait-prompts.json)
+records the instructions and the digest of each corresponding source.
 
-| PNG in `filegnos_tui/content/portraits/` | Subject | Original photograph |
-| --- | --- | --- |
-| `hinton.png` | Geoffrey Hinton | `hinton-original.jpg`, CC BY 2.0 |
-| `mccarthy.png` | John McCarthy | `mccarthy-original.jpg`, CC BY 2.0 |
-| `lecun.png` | Yann LeCun | `lecun-original.jpg`, CC0 |
-| `bengio.png` | Yoshua Bengio | `bengio-original.jpg`, CC0 1.0 |
-| `fei.png` | Fei-Fei Li | `fei-original.jpg`, CC BY 2.0 |
-| `sanfilippo.png` | Salvatore Sanfilippo | `sanfilippo-original.png`, CC BY 3.0 |
+The other 64 works use direct rendering. SVGs are rasterized with librsvg.
+Figures and photographs are placed on a neutral background, fitted inside
+1450 × 1450 pixels without changing their proportions and rendered with
+16 gray levels and 4 × 4 ordered dithering. This keeps scientific labels and
+chart geometry intact. The terminal scales the PNG to the available space.
+Color-coded series can be harder to distinguish in grayscale. The record
+links to the original for reference.
 
-## Captions and credits
+Some illustrations show a person’s research or a tool’s platform. Captions
+identify what is depicted. The Alan Turing article uses a diagram of the
+imitation game. The [source notes](../filegnos_tui/content/portraits/SOURCES.md#excluded-alan-turing-photographs)
+explain why the two historical photographs were excluded.
 
-Captions contain concise English information about the person and occasion.
-Every photograph caption ends with `*`, referring to **Image copyright** at the
-bottom of that article, after the reading links. That section preserves the
-author, title, source URLs, exact license or public-domain declaration, supplied
-copyright notices and a description of the adaptation: square crop, grayscale
-conversion, pixel art/dithering and background simplification. The photographs' licenses and
-attribution requirements remain separate from the software's Apache-2.0
-license. `SOURCES.md` is also included as a distribution license notice.
+## Distribution and reuse
 
-The caption's asterisk is clickable in both native-image and Unicode modes.
-Tab followed by Enter activates the same jump. Navigation scrolls the current
-article to its credit heading and leaves the portrait in place.
+The [source registry](../filegnos_tui/content/portrait-sources.json) and
+[human-readable credits](../filegnos_tui/content/portraits/SOURCES.md)
+travel with the PNGs in the wheel and source distribution. Original artwork
+is archived separately. Each record names the acquired file, including its
+extension, and provides an integrity digest. Separate cards about the
+DeepSeek organization and its models use different source figures.
 
-Public-domain and CC0 sources use the same caption and footnote layout as
-CC BY sources. The footer distinguishes a CC0 dedication from a declared
-public-domain status and preserves the source's explanation. Their credits
-document provenance without implying an attribution requirement. Rights labels
-are kept out of the caption in every case.
-
-Georgi Gerganov has no image or text portrait, including in the llama.cpp
-dossier. His biographical article remains available. Earlier generated PNGs
-are excluded from the package and from the photographs' licenses.
-Other engine and concept cards retain their existing text illustrations.
-
-Alan Turing's 1951 photo adaptation is excluded from the checkout, wheel and
-source distribution while its public-domain rationale is unresolved. Commons
-declares public domain, while the National Portrait Gallery asserts rights and
-offers a restricted license for the portrait. The PNG, prompt and historical
-source record remain archived separately pending review.
-His biography uses the existing text portrait without a photographic caption or
-copyright footer. The exclusion is a distribution decision, not a finding that
-the Commons declaration is legally invalid.
-
-Unicode rendering uses the adapted PNG when possible. The remaining `.txt`
-portraits are a last fallback if decoding is unavailable. Project Markdown is
-read as text; it cannot provide image resource names.
-
-## Distribution license review
-
-The 2026-12-29 review checked the six active source declarations against the
-linked Commons, Flickr and EPFL pages. LeCun's EPFL page explicitly declares
-CC0; Bengio's Commons page declares CC0 1.0. Hinton, McCarthy and Fei-Fei Li
-use CC BY 2.0, and Sanfilippo uses CC BY 3.0. The record preserves Hinton's
-original Flickr title `RCZ_1307` as well as the descriptive Commons title,
-and Fei-Fei Li's supplied `© ITU/R.Farrell` notice. Turing's disputed photograph
-and all Gerganov artwork are absent from the distribution.
-
-The [CC collection guidance](https://creativecommons.org/faq/#if-i-create-a-collection-that-includes-a-work-offered-under-a-cc-license-which-licenses-may-i-choose-for-the-collection)
-allows separately licensed works in a collection while retaining each work's
-terms. The retained CC BY terms allow adaptation and commercial distribution
-with the credits, notices and license links recorded here. Copies of the exact
-CC BY 2.0, CC BY 3.0 and CC0 1.0 legal texts are also shipped in `licenses/`.
-Keep the corresponding source record and notices with any PNG redistributed
-on its own; the credit is not embedded visibly in the image.
-
-The package's SPDX expression lists Apache-2.0, the retained MIT notice and
-the three image licenses together using `AND`. This describes all material in
-the wheel/sdist, as required by the
-[Python distribution metadata specification](https://packaging.python.org/en/latest/specifications/core-metadata/#license-expression);
-it does not relicense the photographs or the Filegnos software. Separately
-installed dependencies are documented in `licenses/DEPENDENCIES.txt` and are
-not part of that expression.
+Source terms are independent of the Apache-2.0 software license. Preserve
+the author, license, source links, notices and modification history when
+reusing a CC BY work. For CC0 and public-domain images, the registry
+documents provenance. Marks and personality rights remain separate.
