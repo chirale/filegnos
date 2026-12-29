@@ -27,6 +27,16 @@ class CreditLinkTests(unittest.IsolatedAsyncioTestCase):
         await app.workers.wait_for_complete()
         await pilot.pause()
 
+    async def enlarged_portrait(self, record, pilot):
+        # Activating Image schedules a recompose. The image name can be
+        # available a frame before the new child has been laid out.
+        preview = record.query_one("#preview-art", Portrait)
+        async with asyncio.timeout(5):
+            while True:
+                await pilot.pause()
+                if preview.size and any(child.size for child in preview.query(".portrait-unicode")):
+                    return preview
+
     async def click_star(self, app, pilot):
         caption = app.query_one("#portrait .portrait-caption")
         caption.scroll_visible(animate=False)
@@ -85,8 +95,8 @@ class CreditLinkTests(unittest.IsolatedAsyncioTestCase):
             await pilot.click("#portrait .portrait-unicode", offset=(3, 2))
             await pilot.pause()
             self.assertIsInstance(app.screen, ImageCredits)
+            preview = await self.enlarged_portrait(app.screen, pilot)
             self.assertEqual(app.screen.query_one("#image-tabs", TabbedContent).active, "image-tab")
-            preview = app.screen.query_one("#preview-art", Portrait)
             self.assertEqual(preview.image_name, app.current_article.portrait_image)
             self.assertGreater(preview.size.height, 5)
             await pilot.press("escape")
@@ -147,8 +157,7 @@ class CreditLinkTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("qwen.png", str(record.query_one("#generation-record .record-value").content))
             self.assertIn(app.portrait_backend.reason, str(record.query_one("#portrait-mode").content))
             tabs.active = "image-tab"
-            await pilot.pause()
-            preview = record.query_one("#preview-art", Portrait)
+            preview = await self.enlarged_portrait(record, pilot)
             self.assertEqual(preview.image_name, app.current_article.portrait_image)
             self.assertGreater(preview.size.width, 40)
             self.assertGreater(preview.size.height, 5)

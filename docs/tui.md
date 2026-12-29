@@ -119,14 +119,24 @@ use `python -m filegnos --db PATH status` to check the same inventory.
 | A method timed out | Try `./filegnos.sh --timeout 60`. Requests run sequentially. Totals for a large subtree can take longer than the directory listing. The list remains available if accounting fails. Press **F9** to retry from Tree. |
 | No roots or path not indexed | Check the selected database and scan the intended directory. The positional path selects an existing entry. Use an absolute path if the server started elsewhere. |
 
-If SQLite reports a malformed database, stop writers first. With the
-SQLite CLI installed, check the existing file in read-only mode.
+If SQLite reports a malformed database, stop writers first. Use the same
+Python interpreter as Filegnos to check the existing database in read-only
+mode. This also reads committed changes in the write-ahead log.
 
 ```sh
-sqlite3 -readonly "$HOME/.filegnos/index.sqlite" 'PRAGMA integrity_check;'
+python - <<'PY'
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+path = Path.home() / ".filegnos/index.sqlite"
+with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+    print(db.execute("PRAGMA integrity_check").fetchone()[0])
+PY
 ```
 
-`ok` indicates that SQLite found no structural errors. This check can take
+`ok` indicates that SQLite found no structural errors. If SQLite cannot open
+the file, check the path and access to the directory and WAL files first.
+An open failure alone does not establish corruption. This check can take
 time and does not measure scan freshness. If it reports corruption, preserve
 the database and any `-wal`, `-shm` or `-journal` files together. Restore a
 known good backup or [scan into a different database](guide.md#choose-a-database-and-scan-roots)
@@ -422,7 +432,8 @@ python -m build
 The TUI tests run headlessly with Textual's Pilot and include an actual socket
 service. When the optional dependencies are absent, UI tests skip while the
 stdlib client and library tests still run. A separate CI job installs the TUI
-extra on Python 3.11 and 3.12 so both the compatible Unicode path and native
-renderer integration are exercised. Protocol tests use bounded simulated
+extra on Python 3.11 and 3.12. The macOS Python 3.14 jobs also install the
+extra with `uv`. A pseudoterminal test checks the launcher and the Unicode
+portrait emitted for Apple Terminal. Protocol tests use bounded simulated
 terminal replies and actual Sixel encoding; headless tests do not claim a
 visual certification of every terminal emulator.

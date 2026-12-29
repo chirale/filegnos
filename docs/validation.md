@@ -122,8 +122,9 @@ startup, automatic recovery and service reuse. A pseudoterminal test launches
 the actual script with Apple Terminal's environment, checks the connection
 and grayscale portrait output, then exits with Ctrl+Q.
 
-The macOS Python 3.14 job uses `uv` to create a virtual environment and
-install the checkout with `.[tui]` before running the full suite. CI checks
+On `macos-15` and `macos-latest` the Python 3.14 jobs use `uv` to create a
+virtual environment and install the checkout with `.[tui]` before running
+the full suite. CI checks
 the Preview command and button with mocks. Use [the Mac test prompt](../MACOS.md)
 to verify the visual result in Terminal.app and Preview on a Mac with a desktop.
 
