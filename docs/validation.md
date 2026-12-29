@@ -80,6 +80,7 @@ without updating the list, the report marks it `not_run`.
 | --- | --- | --- | --- |
 | `unix_stream` | Stream sockets, framing, pagination, SQLite queries, context maps, and reads during scans and enrichment | Required | Required |
 | `unix_datagram` | Datagram round trips, malformed JSON, and an unsupported method | Required | Optional |
+| `socket_recovery` | Restart after a killed server, simultaneous launches, live and unresponsive endpoints, unsafe paths and changes during probing | Required | Inapplicable |
 | `linux_uid_isolation` | Cross-user stream and datagram access with separate and shared groups | Required in Linux CI only | Inapplicable |
 | `posix_permissions` | Retention of saved entries under an unreadable directory, socket permissions, and private SQLite, WAL, and SHM files under a permissive umask | Required | Inapplicable |
 | `symlinks` | Recording directory symlinks without descending into them and declining to read through a file symlink | Required | Optional |
@@ -117,7 +118,14 @@ collect any reports produced. The configured artifact retention period is
 The terminal matrix installs the TUI extra on Python 3.11 and 3.12. It runs
 the socket client, Library, image and headless interface tests. On Linux and
 macOS, [launcher tests](../test_filegnos_launcher.py) also exercise shell
-startup, service reuse, cleanup and refusal to replace existing endpoints.
+startup, automatic recovery and service reuse. A pseudoterminal test launches
+the actual script with Apple Terminal's environment, checks the connection
+and grayscale portrait output, then exits with Ctrl+Q.
+
+The macOS Python 3.14 job uses `uv` to create a virtual environment and
+install the checkout with `.[tui]` before running the full suite. CI checks
+the Preview command and button with mocks. Use [the Mac test prompt](../MACOS.md)
+to verify the visual result in Terminal.app and Preview on a Mac with a desktop.
 
 ### Historical results
 

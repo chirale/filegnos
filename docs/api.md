@@ -339,10 +339,25 @@ stream and datagram access in both directions between two unprivileged UIDs,
 including when the accounts share a group. Processes with the same UID share
 access to the index.
 
-The server refuses to replace an existing endpoint. On shutdown it checks
-the device and inode before removing an endpoint it created. After an
-abnormal exit, verify that the server has stopped and the leftover entry
-is its socket before removing it.
+On Linux and macOS, `serve` and `./filegnos.sh` take an exclusive lock on
+`~/.filegnos/run/index.lock` before opening the database. The kernel releases
+the lock when the owner exits, including after a crash. The empty file stays
+in place so competing processes lock the same inode. Leave it there.
+The launcher reuses a running API v1 service. A second `serve` exits with an
+error, even with a different `--db`.
+
+At startup the lock owner checks any existing socket before binding. It must
+be private, owned by the current user, have a single link and remain unchanged
+throughout the checks. Only connection refusals on **both** datagram and
+stream probes allow recovery. This also protects older servers that have
+bound a socket but have yet to start listening. A timeout, permission error,
+symbolic link or unrelated file prevents replacement. The same rules apply
+to `index.sock.dgram` when `--datagram` is requested. Failure to enable that
+optional transport is reported in `capabilities`.
+
+On shutdown the server checks the device and inode before removing its own
+endpoints. Clients never remove sockets. Windows still refuses to replace
+existing endpoints.
 
 The full path must fit the operating system's Unix socket address limit.
 On Windows, access depends on directory ACLs and the system must support

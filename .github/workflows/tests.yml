@@ -45,6 +45,14 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
+      - name: Exercise the macOS checkout with uv, Python 3.14 and the TUI
+        if: runner.os == 'macOS' && matrix.python == '3.14'
+        run: |
+          python -m pip install uv
+          uv venv --python "$(command -v python)" .venv
+          uv pip install --python .venv/bin/python -e ".[tui]"
+          .venv/bin/python -c 'import PIL, textual, textual_image, sys; print(sys.version, textual.__version__)'
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
       - name: Test and require platform capabilities
         run: >-
           python -B tools/check_filegnos.py --require-platform-capabilities

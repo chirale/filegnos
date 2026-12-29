@@ -20,13 +20,21 @@ python3 -m venv .venv
 ./filegnos.sh
 ```
 
+To use `uv` and Python 3.14, replace the first two setup commands with these.
+
+```sh
+uv venv --python 3.14 .venv
+uv pip install --python .venv/bin/python -e ".[tui]"
+```
+
 For later sessions run `./filegnos.sh` or `sh filegnos.sh`. The script prefers
 the checkout's `.venv/bin/python`, then `python3` on your PATH. It keeps your
 working directory and forwards the TUI arguments. For example, use
 `./filegnos.sh --images unicode` or `./filegnos.sh --offline --article engines/splash`.
 
 The launcher checks the default socket. It reuses an existing API v1 service,
-including one serving a custom database. If the socket is missing, it opens
+including one serving a custom database. If the socket is missing or
+[safely identified as abandoned](api.md#socket-paths-and-permissions), it opens
 the default index with the same initialization and migrations as `serve`,
 then starts a local stream service with a read-only query connection.
 It never starts polling, enrichment or a scan. A new index starts empty.
@@ -105,7 +113,8 @@ use `python -m filegnos --db PATH status` to check the same inventory.
 | Symptom | Next step |
 | --- | --- |
 | Socket missing or “No such file or directory” | Start `./filegnos.sh`, or leave `python -m filegnos serve` running in another terminal and press **F8**. Check that the service and client use the same account and home. |
-| Connection refused or socket path already exists | Check for a running service, including another atlas session. Inspect `ls -ld ~/.filegnos ~/.filegnos/run ~/.filegnos/run/index.sock`. Only move a leftover socket aside after verifying its owner, type and that no process is listening. The launcher never overwrites it. |
+| Connection refused | Restart with `./filegnos.sh` or start `python -m filegnos serve` in another terminal. Both recover abandoned private sockets on Linux and macOS. A standalone `filegnos-tui` or `request` only connects. |
+| Server already running or unsafe socket path | Check for another atlas session or service and inspect `ls -ld ~/.filegnos ~/.filegnos/run ~/.filegnos/run/index*`. Leave the socket and `index.lock` in place. The lock file normally remains after exit. |
 | Permission error | Check [home and socket permissions](api.md#socket-paths-and-permissions). Use the same ordinary account throughout. Never make the socket public. |
 | A method timed out | Try `./filegnos.sh --timeout 60`. Requests run sequentially. Totals for a large subtree can take longer than the directory listing. The list remains available if accounting fails. Press **F9** to retry from Tree. |
 | No roots or path not indexed | Check the selected database and scan the intended directory. The positional path selects an existing entry. Use an absolute path if the server started elsewhere. |
@@ -308,7 +317,18 @@ their code is not vendored into Filegnos. See the
 redistribution information. These licenses do not replace Filegnos's Apache-2.0
 source license or the photographs' individual rights.
 
-`--images auto` is the default. Before starting Textual's input loop, the client
+**Apple Terminal** uses a high-contrast Unicode rendering of the bundled PNG.
+In `auto` mode Filegnos recognizes `TERM_PROGRAM=Apple_Terminal` outside tmux
+and skips Kitty and Sixel queries. A 256-color profile uses 24 indexed grays.
+Simpler profiles use shaded characters. Neither Python 3.14 nor forcing a
+graphics protocol adds native inline PNG support to Terminal.app.
+
+On macOS, click the portrait, then choose **Image → Open PNG in Preview**
+to view the original at full resolution. For keyboard access, focus a credit
+control, press Enter, select **Image** and Tab to the button. Only activating
+the button asks Preview to open a validated, locally installed PNG.
+
+`--images auto` is the default. On other terminals, before starting Textual's input loop, the client
 queries an interactive terminal for Sixel or Kitty graphics support and cell
 dimensions. Detection has a 0.6-second total deadline and a bounded response.
 It prefers Sixel when both protocols are advertised. Unsupported terminals,

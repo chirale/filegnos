@@ -37,10 +37,18 @@ python3 -m venv .venv
 ./filegnos.sh
 ```
 
+If you prefer `uv` with Python 3.14, replace the first two commands with
+`uv venv --python 3.14 .venv` and `uv pip install --python .venv/bin/python -e ".[tui]"`.
+The same launcher works without activating the environment.
+
 Skip the scan if you already have an inventory. The launcher reuses a running
-service or starts one for this session. **F10** or **Ctrl+Q** closes the atlas
+service or starts one for this session. After a crash, both the launcher and
+`serve` recover an abandoned private socket automatically. Leave the socket and
+lock file in place. **F10** or **Ctrl+Q** closes the atlas
 and stops only the service it started. Use `./filegnos.sh --offline` to read the
-Library without a service. See the [startup and troubleshooting guide](docs/tui.md#connection-and-index-checks)
+Library without a service. In Apple Terminal, click a portrait and choose
+**Open PNG in Preview** to see it at full resolution. See the
+[startup and troubleshooting guide](docs/tui.md#connection-and-index-checks)
 for `Cannot query`, timeouts and index checks.
 
 ## Try the CLI in this checkout

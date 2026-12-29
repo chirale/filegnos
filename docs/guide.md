@@ -555,7 +555,9 @@ counts are unavailable. Use the JSON report for the exact flags.
 
 For an interactive session on Linux or macOS, use `./filegnos.sh` with the
 [TUI extra installed](tui.md#install-and-start). The launcher reuses a
-service or starts one until you quit. See [connection and index checks](tui.md#connection-and-index-checks)
+service or starts one until you quit. After an abrupt exit, restart with
+`./filegnos.sh` or `serve` to recover the abandoned socket automatically.
+Leave `index.lock` in place. See [connection and index checks](tui.md#connection-and-index-checks)
 if a query fails.
 
 Start a server for the indexed checkout. In a second terminal in the same

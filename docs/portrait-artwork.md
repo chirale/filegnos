@@ -18,7 +18,9 @@ article at the same reading position.
   It includes the rendering method, any image-generation prompt and the
   terminal display mode.
 - **Image** shows a larger, scrollable version of the same PNG. This is
-  especially useful for diagrams with labels.
+  especially useful for diagrams with labels. On macOS, activate **Open PNG
+  in Preview** by click or Enter to inspect the full-resolution file.
+  Apple Terminal displays a high-contrast Unicode rendition inside the atlas.
 
 The client reads these records offline. It never requests an external image
 or opens a browser when you view the credits.
