@@ -32,8 +32,10 @@ class ClientConfigurationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(Path, "home", return_value=Path(tmp)):
             client = Client()
             self.assertEqual(client.socket_path, Path(tmp) / ".filegnos/run/index.sock")
-            with self.assertRaises(ConnectionError):
+            with self.assertRaisesRegex(ConnectionError, "Socket missing.*filegnos serve"):
                 client.status()
+            with self.assertRaisesRegex(ConnectionError, "Check the socket path"):
+                Client(Path(tmp) / "missing.sock").status()
             self.assertEqual(list(Path(tmp).iterdir()), [])
 
     def test_invalid_configuration_and_non_json_requests(self):
@@ -178,7 +180,7 @@ class ClientWireTests(unittest.TestCase):
         with self.responder(response) as client:
             client.timeout = 0.07
             started = time.monotonic()
-            with self.assertRaises(ConnectionError):
+            with self.assertRaisesRegex(ConnectionError, "status timed out after 0.07s"):
                 client.status()
             self.assertLess(time.monotonic() - started, 0.5)
 

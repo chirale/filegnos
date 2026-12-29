@@ -259,7 +259,12 @@ def main(argv=None):
     args = parser().parse_args(argv)
     try:
         if args.command == "request":
-            response = request(json.loads(args.json))
+            try:
+                response = request(json.loads(args.json))
+            except FileNotFoundError as exc:
+                raise ValueError(f"Socket missing. Start 'python -m filegnos serve'. {exc}") from exc
+            except ConnectionRefusedError as exc:
+                raise ValueError("Connection refused. Check the service at ~/.filegnos/run/index.sock") from exc
             _json(response)
             return 1 if isinstance(response, dict) and "error" in response else 0
         if args.command == "serve":

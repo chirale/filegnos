@@ -25,7 +25,25 @@ each hard link separately added 13.29 GiB to the logical total.
 A code search needs the context of each path.
 A disk usage report may need to count the underlying file only once.
 
-## Try it in this checkout
+## Open the terminal atlas on Linux or macOS
+
+With the TUI dependencies installed, run `./filegnos.sh` from the checkout.
+For a fresh checkout, use Python 3.11 or later and choose a directory to index.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -e ".[tui]"
+.venv/bin/python -m filegnos scan ./filegnos
+./filegnos.sh
+```
+
+Skip the scan if you already have an inventory. The launcher reuses a running
+service or starts one for this session. **F10** or **Ctrl+Q** closes the atlas
+and stops only the service it started. Use `./filegnos.sh --offline` to read the
+Library without a service. See the [startup and troubleshooting guide](docs/tui.md#connection-and-index-checks)
+for `Cannot query`, timeouts and index checks.
+
+## Try the CLI in this checkout
 
 From the repository root, run these commands with Python 3.11 or later.
 Use `python3` if that is the interpreter name on your system.
@@ -57,9 +75,10 @@ contains paths, symbols, and selected metadata.
 To install the `filegnos` command, run `python -m pip install .`. The build
 uses [setuptools](pyproject.toml). Running from a checkout requires no install.
 
-For the [terminal atlas](docs/tui.md), install `python -m pip install ".[tui]"`,
-start `python -m filegnos serve`, and run `filegnos-tui` in a second terminal.
-It offers a directory tree, category area map, structured search, engine
+For a separate [terminal client](docs/tui.md), including on Windows, install
+`python -m pip install ".[tui]"`, start `python -m filegnos serve`, and run
+`filegnos-tui` in a second terminal. The atlas offers a directory tree,
+category area map, structured search, engine
 register and an English offline encyclopedia with grayscale illustrations,
 automatic terminal graphics detection and Unicode fallback.
 Use `filegnos-tui --offline` to open the library without a running service.
@@ -83,7 +102,7 @@ stdlib `filegnos_client` package can be reused by other clients.
 | Which models are installed, cached, or partly downloaded? | `python -m filegnos models` |
 | Which inference engines and related commands appear in the index? | `python -m filegnos engines` |
 | How do I navigate the saved directory tree? | `python -m filegnos browse .` |
-| How do I open the terminal atlas and encyclopedia? | `filegnos-tui` (with the `tui` extra installed) |
+| How do I open the terminal atlas and encyclopedia? | `./filegnos.sh` from a Linux or macOS checkout, or `filegnos-tui` with a running service |
 
 Queries read the saved inventory. After editing `filegnos/core.py`, run
 `python -m filegnos scan . --changed ./filegnos/core.py` to refresh its
@@ -104,8 +123,10 @@ of gigabytes. Subsequent `models` queries use the saved results.
 
 ## Use Filegnos from a local client
 
-Start the server with `python -m filegnos serve`. In a second terminal in
-the same directory, request a map of the package.
+Start the server with `python -m filegnos serve` if one is not already running.
+In a second terminal, request a map of the package. The server resolves
+relative paths from its working directory, so start it in this checkout
+or supply an absolute path.
 
 ```sh
 python -m filegnos request '{"jsonrpc":"2.0","id":1,"method":"context","params":{"path":"./filegnos","max_bytes":8192}}'

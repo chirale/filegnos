@@ -42,13 +42,19 @@ class Index:
             return
         prepare_database(Path(self.path))
         self.db = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
+        try:
+            self._initialize_writer()
+        except BaseException:
+            self.db.close()
+            raise
+
+    def _initialize_writer(self):
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA busy_timeout=30000")
         self.db.execute("PRAGMA foreign_keys=ON")
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
         if version not in (0, 1):
-            self.db.close()
             raise ValueError(f"Unsupported index schema {version}")
         self.db.executescript("""
           CREATE TABLE IF NOT EXISTS roots (

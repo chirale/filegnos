@@ -8,7 +8,37 @@ game reference screens. No game assets or portraits were copied.
 
 ## Install and start
 
-Use Python 3.11 or later. From a checkout:
+### One terminal on Linux and macOS
+
+Use Python 3.11 or later. In a fresh checkout, install the interface once
+and index a directory of your choice. Skip the scan for an existing index.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -e ".[tui]"
+.venv/bin/python -m filegnos scan ./filegnos
+./filegnos.sh
+```
+
+For later sessions run `./filegnos.sh` or `sh filegnos.sh`. The script prefers
+the checkout's `.venv/bin/python`, then `python3` on your PATH. It keeps your
+working directory and forwards the TUI arguments. For example, use
+`./filegnos.sh --images unicode` or `./filegnos.sh --offline --article engines/splash`.
+
+The launcher checks the default socket. It reuses an existing API v1 service,
+including one serving a custom database. If the socket is missing, it opens
+the default index with the same initialization and migrations as `serve`,
+then starts a local stream service with a read-only query connection.
+It never starts polling, enrichment or a scan. A new index starts empty.
+After scanning in another terminal, press **F8** to reload the roots.
+**F10** or **Ctrl+Q** stops only a service started by this session. Other
+clients sharing it lose their connection when that session ends.
+
+### Separate service and client on all supported platforms
+
+For a service that stays up between sessions, or to enable background
+enrichment, run these commands from the checkout in a Python environment
+with pip. Replace the sample path with a directory you want to scan.
 
 ```sh
 python -m pip install ".[tui]"
@@ -16,7 +46,8 @@ python -m filegnos scan /path/to/your/files
 python -m filegnos serve
 ```
 
-Leave the service running, then open a second terminal:
+Leave the service running and use the same Python environment in a second
+terminal. Either command below starts the standalone client.
 
 ```sh
 filegnos-tui
@@ -39,10 +70,11 @@ filegnos-tui --docs /path/to/filegnos/checkout --article project/REFERENCE.md
 filegnos-tui --socket /absolute/path/to/index.sock --timeout 15
 ```
 
-The default endpoint is `~/.filegnos/run/index.sock`. `--socket` selects an
-endpoint; it does not start or configure a service. `--timeout` bounds each
-request (default five seconds). The server's existing CLI still uses its
-fixed per-user endpoint. The TUI never creates a database, starts a scan,
+The default endpoint is `~/.filegnos/run/index.sock`. Both `--socket` and
+`--offline` disable automatic service startup in the shell launcher.
+`--socket` selects a client endpoint. The server CLI uses a fixed per-user
+endpoint. `--timeout` bounds each TUI request (default 30 seconds, maximum
+300). The standalone client never creates a database, starts a scan,
 changes permissions, executes an engine or opens an indexed file's contents.
 
 Use an 80×24 terminal or larger; 120×40 gives more room to the gazette and
@@ -51,6 +83,46 @@ Menus, fields, selectors and command bars use one terminal row at every size.
 Dropdown choices overlay the current view, with an inverse-color keyboard
 focus. The small layout narrows the portrait column; tables can scroll
 horizontally.
+
+## Connection and index checks
+
+`Cannot query` reports a transport failure. Check the socket before
+considering a rebuild. **F7** shows connection details, **F8** retries
+and **F6** opens the offline Library. With the service running, use these
+commands in the checkout to test the socket and the default database separately.
+
+```sh
+python -m filegnos request '{"jsonrpc":"2.0","id":1,"method":"capabilities"}'
+python -m filegnos status
+```
+
+Use `.venv/bin/python` in place of `python` if you followed the one-terminal
+setup. A successful `capabilities` reply identifies the service without
+aggregating the inventory. The CLI's `status` opens the database directly
+and can initialize a missing index. For a service started with `--db PATH`,
+use `python -m filegnos --db PATH status` to check the same inventory.
+
+| Symptom | Next step |
+| --- | --- |
+| Socket missing or “No such file or directory” | Start `./filegnos.sh`, or leave `python -m filegnos serve` running in another terminal and press **F8**. Check that the service and client use the same account and home. |
+| Connection refused or socket path already exists | Check for a running service, including another atlas session. Inspect `ls -ld ~/.filegnos ~/.filegnos/run ~/.filegnos/run/index.sock`. Only move a leftover socket aside after verifying its owner, type and that no process is listening. The launcher never overwrites it. |
+| Permission error | Check [home and socket permissions](api.md#socket-paths-and-permissions). Use the same ordinary account throughout. Never make the socket public. |
+| A method timed out | Try `./filegnos.sh --timeout 60`. Requests run sequentially. Totals for a large subtree can take longer than the directory listing. The list remains available if accounting fails. Press **F9** to retry from Tree. |
+| No roots or path not indexed | Check the selected database and scan the intended directory. The positional path selects an existing entry. Use an absolute path if the server started elsewhere. |
+
+If SQLite reports a malformed database, stop writers first. With the
+SQLite CLI installed, check the existing file in read-only mode.
+
+```sh
+sqlite3 -readonly "$HOME/.filegnos/index.sqlite" 'PRAGMA integrity_check;'
+```
+
+`ok` indicates that SQLite found no structural errors. This check can take
+time and does not measure scan freshness. If it reports corruption, preserve
+the database and any `-wal`, `-shm` or `-journal` files together. Restore a
+known good backup or [scan into a different database](guide.md#choose-a-database-and-scan-roots)
+and serve it with `python -m filegnos --db PATH serve` after stopping the
+old service. A timeout alone is no reason to discard the index.
 
 ## Keys and views
 
@@ -320,7 +392,7 @@ client cannot provide stronger snapshot guarantees than the server.
 ## Verify the interface
 
 ```sh
-python -m unittest test_filegnos_client test_filegnos_library
+python -m unittest test_filegnos_launcher test_filegnos_client test_filegnos_library
 python -m unittest test_filegnos_portraits test_filegnos_portrait_integration test_filegnos_credit_links test_filegnos_treemap test_filegnos_tui test_filegnos_tui_density
 python -B tools/check_filegnos.py --require-platform-capabilities
 python -m build

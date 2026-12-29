@@ -44,6 +44,11 @@ In wide tables, **Left / Right** scroll horizontally to reveal clipped columns.
 **F8** reconnects to the socket. **F9** refreshes the current view from the
 saved index. **F10 / Ctrl+Q** quits. **Escape** closes this window or an inspector.
 
+From a Linux or macOS checkout, `./filegnos.sh` starts the service if needed.
+For a separate service, run `python -m filegnos serve` in another terminal.
+If the index is empty, run `python -m filegnos scan PATH` and press **F8**.
+Large subtrees may need more time. Try `--timeout 60` when launching the atlas.
+
 ## Inventory
 
 Choose an indexed root in the top bar. The directory table and area view
@@ -104,8 +109,6 @@ The optional native renderer **textual-image**, by Simon Hayessen, uses
 includes `licenses/DEPENDENCIES.txt`, `licenses/LGPL-3.0.txt` and
 `licenses/GPL-3.0.txt` with its notices, license copies and source links.
 
-Start a service in another terminal with `python -m filegnos serve`.
-If the index is empty, first use `python -m filegnos scan PATH`.
 """
 
 
@@ -542,7 +545,7 @@ class FilegnosApp(App):
             self.connected = False
             self.failure(exc)
             self.query_one("#status-data", Static).update("Connection unavailable.\n" + clean(exc) +
-                "\nStart the service: python -m filegnos serve\nF8 retries. The library remains available with F6.")
+                "\nF8 retries. F6 opens the offline library. See F1 for startup and timeout options.")
 
     def clear_inventory(self):
         for key in ("files", "categories", "engine-table", "results"):
@@ -622,8 +625,7 @@ class FilegnosApp(App):
                 return
             path = node["path"]
             rows, actual = await self.page("children", path=path, metric=self.metric, offset=self.offsets["files"])
-            report, self.usage_page_size = await self.page("usage", path=path, metric=self.metric, limit=30)
-            self.current_path, self.current_node, self.usage = path, node, report
+            self.current_path, self.current_node = path, node
             if node.get("root"):
                 with self.prevent(Select.Changed):
                     self.query_one("#roots", Select).value = node["root"]
@@ -633,6 +635,22 @@ class FilegnosApp(App):
                 "INACCESSIBLE" if r.get("inaccessible") else "PARTIAL" if not r.get("coverage_complete")
                 else r.get("semantic_status", "")) for r in rows])
             self.set_paging("files", len(rows), actual)
+            # Accounting visits the whole subtree. Keep the directory usable
+            # while it runs, and never show totals from the previous directory.
+            self.usage = {}
+            self.query_one("#disk-map", DiskMap).set_categories({})
+            self.fill_table("categories", [], [])
+            self.query_one("#files-note", Static).update(f"{len(rows)} entries · calculating disk usage…")
+            self.query_one("#area-note", Static).update("Calculating disk usage…")
+            try:
+                report, self.usage_page_size = await self.page("usage", path=path, metric=self.metric, limit=30)
+            except ClientError as exc:
+                message = "Disk usage unavailable · " + clean(exc)
+                self.query_one("#files-note", Static).update(message)
+                self.query_one("#area-note", Static).update(message)
+                self.failure(exc)
+                return
+            self.usage = report
             self.query_one("#files-note", Static).update(
                 f"{len(rows)} entries · offset {self.offsets['files']} · {size(report.get('total_bytes'))} regular files · " + accounting_note(report))
             categories = report.get("categories", {})

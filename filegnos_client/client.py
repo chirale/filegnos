@@ -208,6 +208,15 @@ class Client:
                         if trailing:
                             raise ProtocolError("Server returned data after the response frame")
                         return _decode(frame, request_id)
+        except FileNotFoundError as exc:
+            hint = "Start 'python -m filegnos serve'" if self._default_path else "Check the socket path"
+            raise ConnectionError(f"Socket missing. {hint}. Cannot query {self.socket_path}") from exc
+        except ConnectionRefusedError as exc:
+            raise ConnectionError(f"Connection refused. Check the service before removing any socket. "
+                                  f"Cannot query {self.socket_path}") from exc
+        except TimeoutError as exc:
+            raise ConnectionError(f"{method} timed out after {self.timeout:g}s. "
+                                  f"Cannot query {self.socket_path}") from exc
         except OSError as exc:
             raise ConnectionError(f"Cannot query {self.socket_path}: {exc}") from exc
 

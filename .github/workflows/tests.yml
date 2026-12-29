@@ -28,7 +28,7 @@ jobs:
       - name: Install optional terminal client
         run: python -m pip install ".[tui]"
       - name: Test wire client, library, geometry and TUI over a real socket
-        run: python -m unittest -v test_filegnos_client test_filegnos_library test_filegnos_portraits test_filegnos_portrait_integration test_filegnos_credit_links test_filegnos_treemap test_filegnos_tui test_filegnos_tui_density
+        run: python -m unittest -v test_filegnos_client test_filegnos_launcher test_filegnos_library test_filegnos_portraits test_filegnos_portrait_integration test_filegnos_credit_links test_filegnos_treemap test_filegnos_tui test_filegnos_tui_density
   test:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}

@@ -7,15 +7,17 @@ large paths refer to the same file. Each client can query the saved evidence
 without repeating the original scan.
 
 The index is experimental. It runs locally on Python 3.11 or later using the
-standard library. It requires no model, cloud account, or running server for
-command-line use.
+standard library. Direct inventory commands such as `status` and `find`
+need no model, cloud account or running server. The `request` command and
+the online terminal atlas connect to a local service.
 
 - [Build an inventory](#build-an-inventory) and [refresh it](#refresh-the-inventory)
 - [Interpret classifications](#whats-in-the-index) and [analysis states](#enrichment-and-retries)
 - [Find project code](#source-code-and-projects) and [build a context map](#context-maps)
 - [Find inference engine candidates](#find-inference-engine-candidates) and [trace model files](#trace-model-files)
 - [Measure disk usage](#disk-usage)
-- [Connect a client](#local-api) and [interpret benchmark results](#historical-benchmark)
+- [Open the terminal atlas](tui.md#install-and-start), [connect a client](#local-api)
+  and [interpret benchmark results](#historical-benchmark)
 
 ## Build an inventory
 
@@ -550,6 +552,11 @@ path and partial coverage, respectively. A question mark can indicate that block
 counts are unavailable. Use the JSON report for the exact flags.
 
 ## Local API
+
+For an interactive session on Linux or macOS, use `./filegnos.sh` with the
+[TUI extra installed](tui.md#install-and-start). The launcher reuses a
+service or starts one until you quit. See [connection and index checks](tui.md#connection-and-index-checks)
+if a query fails.
 
 Start a server for the indexed checkout. In a second terminal in the same
 directory, run the `request` commands.

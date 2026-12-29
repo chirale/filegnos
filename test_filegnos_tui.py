@@ -598,6 +598,24 @@ class TerminalSocketTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(app.connected)
             self.assertEqual(app.current_path, self.path())
 
+    async def test_usage_failure_preserves_new_directory_without_old_totals(self):
+        app = FilegnosApp(client=Client(timeout=2))
+        async with app.run_test(size=(100, 30)) as pilot:
+            await self.settle(app, pilot)
+            self.assertTrue(app.usage)
+            self.server.missing_methods.add("usage")
+            app.open_directory(self.path("src"))
+            await self.settle(app, pilot)
+            self.assertEqual(app.current_path, self.path("src"))
+            self.assertIn("outer.py", [row["name"] for row in app.rows["files"]])
+            self.assertFalse(app.usage)
+            self.assertFalse(app.rows["categories"])
+            self.assertIn("Disk usage unavailable", self.content(app, "#area-note"))
+            self.server.missing_methods.clear()
+            await pilot.press("f9")
+            await self.settle(app, pilot)
+            self.assertEqual(app.usage["path"], self.path("src"))
+
     async def test_reduced_directory_pages_keep_offsets_and_previous_navigation(self):
         self.server.page_caps["children"] = 2
         app = FilegnosApp(client=Client(timeout=2))

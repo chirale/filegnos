@@ -18,6 +18,10 @@ read-only socket client. Its reusable `filegnos_client.Client` package has no
 server imports or third-party dependencies and returns decoded RPC results
 with typed transport, protocol and remote exceptions.
 
+On Linux and macOS, [the checkout launcher](tui.md#one-terminal-on-linux-and-macos)
+can host a stream service while the atlas is open. It leaves background
+enrichment disabled. Use `serve` for a service independent of the atlas.
+
 From the repository root, use Python 3.11 or later to index the checkout and
 start the server. Leave this terminal open.
 
@@ -27,10 +31,11 @@ python -m filegnos serve --datagram
 ```
 
 The database defaults to `~/.filegnos/index.sqlite`. To select a different
-database, pass `--db PATH` before `scan` and `serve`. The CLI and Python client
-always use `~/.filegnos/run/index.sock` regardless of the database or working
-directory. Only one server can run per home directory. Stop it before serving
-a different database.
+database, pass `--db PATH` before `scan` and `serve`. The `serve` and `request`
+commands use `~/.filegnos/run/index.sock` regardless of the database or working
+directory. Only one server can own this path at a time. Stop it before
+serving a different database. The standalone client defaults to the same
+endpoint and also accepts `Client(socket_path=...)` for a custom service.
 
 In a second terminal in the same directory, ask the server which transports,
 methods, metrics, and limits it supports. These examples use POSIX shell quoting.
@@ -40,8 +45,11 @@ python -m filegnos request '{"jsonrpc":"2.0","id":1,"method":"capabilities"}'
 python -m filegnos request '{"jsonrpc":"2.0","id":2,"method":"context","params":{"path":".","max_bytes":8192}}'
 ```
 
-The Python client uses the stream socket and returns the decoded response
-envelope. Check for an `error` field before accessing `result`.
+The low-level `filegnos.ipc.request` helper uses the stream socket and returns
+the decoded response envelope for calls with an ID. Check for an `error`
+field before accessing `result`. The independent
+[`filegnos_client.Client`](tui.md#build-another-client) instead returns the
+result directly and raises exceptions on errors.
 
 ```python
 from filegnos.ipc import request
@@ -342,6 +350,10 @@ Unix domain sockets. The Winsock adapter for Python builds without
 `socket.AF_UNIX` requires a path shorter than 108 encoded bytes.
 
 ## Errors
+
+For a missing or refused socket, a timeout or a suspected database problem,
+see [connection and index checks](tui.md#connection-and-index-checks).
+The following codes apply when the service returns a JSON-RPC error.
 
 | Code | Meaning |
 | --- | --- |

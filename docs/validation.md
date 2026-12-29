@@ -106,13 +106,18 @@ replace tests with actual links and directory permissions.
 
 ## Continuous integration
 
-The [workflow](../.github/workflows/tests.yml) defines six jobs for pushes,
-pull requests, and manual runs. It pairs Linux, macOS, and Windows with
-Python 3.11 and 3.14. Each job runs the strict check first. Both Linux
+The [workflow](../.github/workflows/tests.yml) runs two matrices for pushes,
+pull requests and manual runs. Each covers Linux, macOS and Windows.
+The core matrix uses Python 3.11 and 3.14 and runs the strict check first. Both Linux
 jobs add `--require linux_uid_isolation`. If that check
 fails, the benchmark step is skipped. The upload step still attempts to
 collect any reports produced. The configured artifact retention period is
 14 days.
+
+The terminal matrix installs the TUI extra on Python 3.11 and 3.12. It runs
+the socket client, Library, image and headless interface tests. On Linux and
+macOS, [launcher tests](../test_filegnos_launcher.py) also exercise shell
+startup, service reuse, cleanup and refusal to replace existing endpoints.
 
 ### Historical results
 

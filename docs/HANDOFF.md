@@ -21,8 +21,9 @@ python -m filegnos browse .
 
 The database defaults to `~/.filegnos/index.sqlite`. Put `--db PATH` before
 the subcommand to select another database, including an earlier checkout-local
-index. The server and client always use `~/.filegnos/run/index.sock`. Use a
-temporary home in socket tests. Keep databases, socket endpoints, test
+index. The CLI uses `~/.filegnos/run/index.sock`. The TUI and Python client
+can select another endpoint. Use a temporary home in socket tests.
+Keep databases, socket endpoints, test
 reports, and benchmark fixtures out of version control.
 
 ## Where to make changes
@@ -38,6 +39,8 @@ reports, and benchmark fixtures out of version control.
 | Model identity, tensor ranges, comparisons and storage sharing | [engines.py](../filegnos/engines.py), [tensor_layout.py](../filegnos/tensor_layout.py), [models.py](../filegnos/models.py), [extents.py](../filegnos/extents.py) | [Identity](../test_filegnos_identity.py), [layouts](../test_filegnos_layout.py), [reports](../test_filegnos_models.py), [extents](../test_filegnos_extents.py) |
 | Metadata classification, Python symbols, manifests, and file headers | [semantic.py](../filegnos/semantic.py) | [Extraction](../test_filegnos_semantic.py), [formats](../test_filegnos_formats.py) |
 | Commands, terminal browser, polling, JSON-RPC, and Unix sockets | [cli.py](../filegnos/cli.py), [ipc.py](../filegnos/ipc.py) | [Protocol and transport](../test_filegnos_ipc.py) |
+| Linux and macOS startup, service reuse and cleanup | [filegnos.sh](../filegnos.sh), [launcher.py](../filegnos/launcher.py) | [Launcher](../test_filegnos_launcher.py) |
+| Standalone client, atlas and offline Library | [client.py](../filegnos_client/client.py), [app.py](../filegnos_tui/app.py), [library.py](../filegnos_tui/library.py) | [Client](../test_filegnos_client.py), [TUI](../test_filegnos_tui.py), [Library](../test_filegnos_library.py) |
 | Test discovery and capability reports | [check_filegnos.py](../tools/check_filegnos.py), [CI workflow](../.github/workflows/tests.yml) | [Reporting](../test_filegnos_validation.py) |
 
 ## Behavior to preserve

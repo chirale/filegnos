@@ -75,6 +75,13 @@ class StateTests(unittest.TestCase):
             socket_path()
         self.assertFalse((self.state / "run").exists())
 
+    def test_request_explains_missing_service_without_opening_index(self):
+        errors = io.StringIO()
+        with redirect_stderr(errors):
+            self.assertEqual(cli.main(["request", '{"jsonrpc":"2.0","id":1,"method":"status"}']), 2)
+        self.assertIn("filegnos serve", errors.getvalue())
+        self.assertFalse(self.state.exists())
+
     @unittest.skipUnless(os.name == "posix", "POSIX permissions and links")
     def test_socket_rejects_untrusted_home_and_linked_directories(self):
         self.home.chmod(0o770)
