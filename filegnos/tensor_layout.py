@@ -158,6 +158,12 @@ def _unique(items):
     return result
 
 
+def declares_mlx(fields):
+    """Only explicit declarations count, independent of the quantization scheme."""
+    claim = fields.get("framework") or fields.get("format")
+    return isinstance(claim, str) and claim.casefold() == "mlx"
+
+
 def _safetensors(reader, meta):
     header = json.loads(reader.take(reader.u64()).decode("utf-8"), object_pairs_hook=_unique)
     if not isinstance(header, dict):
@@ -171,6 +177,8 @@ def _safetensors(reader, meta):
     for key, field in (("modelspec.architecture", "architecture"), ("modelspec.title", "model_name")):
         if key in properties:
             meta[field] = properties[key][:256]
+    if declares_mlx(properties):
+        meta["framework_claim"] = "mlx"
     meta["tensor_count"] = len(header)
     if len(header) > _MAX_TENSORS:
         raise _Unsupported("tensor_count_limit")

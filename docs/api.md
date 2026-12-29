@@ -93,8 +93,9 @@ start in different directories.
 | `get` | `path` | Metadata, classification evidence, and extracted details, or `null` for an unindexed path |
 | `children` | `path`, `metric`, `limit`, `offset` | Immediate children in descending order of `usage_bytes` |
 | `usage` | `path`, `metric`, `limit`, `offset` | Subtree totals with paginated branch, alias, and coverage details |
-| `search` | `query=""`, `category=null`, optional filters, `summary=false`, `limit`, `offset` | A list of nodes, or an object with `nodes` and `summary` |
-| `engines` | `limit`, `offset` | Indexed inference engine candidates and related commands in path order |
+| `search` | `query=""`, `category=null`, optional filters, `summary=false`, `model_order=false`, `limit`, `offset` | A list of nodes, or an object with `nodes` and `summary` |
+| `source_groups` | Optional `kind` or `group`, `limit`, `offset` | Source groups with totals, or a page of files in one group |
+| `engines` | `grouped=false`, `limit`, `offset` | Indexed inference engine candidates and related commands |
 | `relations` | `path`, `limit`, `offset` | Static relationships recorded for this path and the evidence for each |
 | `context` | `path`, `max_bytes=8192`, `limit=100` | A compact map with relative paths, available symbols and relationships, and coverage and truncation flags |
 
@@ -111,6 +112,13 @@ virtual environment, and cache directories.
   `lower()`. It does not search file contents or symbol names.
 - `category` matches the current classification. `language` uses the source
   language recorded during metadata classification.
+- By default, matches are ordered by descending `tree_size`, then path.
+  When `capabilities.model_order` is true, clients can request
+  `model_order=true` with `category="model"` or `category="model_candidate"`.
+  This Boolean option sorts all matches by `model_identity.display_name`
+  (case-insensitive), saved whole-file SHA-256 and path before applying
+  `offset` and `limit`. Within each name, files with a digest come first.
+  Omit the option when the server does not advertise it.
 - `repository` and `manifest` match the exact paths of the nearest indexed
   Git root and project manifest, respectively.
 - Omit a Boolean filter (`venv`, `cache`, or `dependency`) to include both
@@ -128,6 +136,31 @@ for omitted nodes and `details_truncated` on individual entries for shortened
 lists of symbols or relationships. For more detail, resolve a relative entry
 against the map's `path` and call `get` or `relations`. The original extraction
 can also be partial.
+
+### Browse source groups
+
+Check for `source_groups` in `capabilities.methods`. This optional method
+uses the saved `source` category across all roots.
+
+```json
+{"jsonrpc":"2.0","id":9,"method":"source_groups","params":{"kind":"git","limit":20}}
+```
+
+The result contains `groups` and `summary`. Each group includes a `group`
+identifier, `path`, `kind`, `repository`, `manifest`, `application`, context
+flags, `files` and logical `bytes`. A nested checkout starts a new Git
+project. Project manifests below dependency, environment or cache boundaries
+do not create new applications. A group can retain several context flags.
+Each file counts toward one kind, in descending precedence of `cache`,
+`dependency`, `venv`, `git`, `application`, then `loose`. Git groups include
+applications in a checkout. The `application` filter selects those outside Git.
+
+`summary.groups` counts groups matching the optional `kind` filter before
+paging. Other totals cover all groups. They include `files`, `bytes`,
+`repositories`, `applications` and file counts in `by_kind`.
+Pass one returned `group` identifier without `kind` to get `nodes` ordered
+by descending file size and then path. `summary.matches` counts files in
+that group. Use `get` with a node's path for full evidence.
 
 ### Read relationships
 
@@ -155,8 +188,10 @@ API v1. Older servers can support `search` without supporting `engines`.
 {"jsonrpc":"2.0","id":6,"method":"engines","params":{"limit":20,"offset":0}}
 ```
 
-The result is a list of indexed files across all roots. The Python equivalent
-is `Index.engines(limit=20, offset=0)`. Each row includes the following fields.
+The result lists indexed files across all roots in path order by default.
+The Python equivalent is `Index.engines(limit=20, offset=0)`. When
+`capabilities.engine_grouping` is true, `grouped=true` orders runtime families
+before clients and agents, then by engine, role and path, before pagination.
 
 - `engine`, `role`, and `evidence` describe the likely application and command.
   Roles include `server`, `cli`, `gui`, `agent`, `client`, and `unclassified`.
@@ -164,6 +199,13 @@ is `Index.engines(limit=20, offset=0)`. Each row includes the following fields.
 - `path`, `root`, `kind`, `mode`, `dev`, `ino`, `size`, `mtime_ns`, and `ctime_ns` identify
   the file as observed at the checkpoint. Multiple installations can yield
   multiple rows for one engine.
+- Optional `producer`, `version` and `metadata_path` come from a single
+  matching indexed package. Supported records include adjacent
+  `package.json`, `pyproject.toml` and Python
+  installation `.dist-info/METADATA` files. The producer may be a declared
+  author or publisher. Missing or ambiguous fields stay absent. The
+  [terminal atlas](tui.md#directory-search-and-evidence) can fill a missing
+  producer from its own Library and marks that attribution with `*`.
 - `runtime_compatibility` is always `"unknown"`. The query does not walk
   directories, run commands, or contact services. The consumer must check
   the current file, permissions, and compatibility before use.
@@ -173,17 +215,42 @@ and reduce `limit` on error `-32001` before retrying the same offset.
 
 ### Inspect model evidence
 
-For recognized models, `get` and `search` return `model_identity` with
-architecture, model name, variant, quantization, source, role, tags, download
-status and evidence. Missing identity fields can be `null`. Check
+With `capabilities.model_order` enabled, this request puts files with the
+same display name and whole-file digest together across the result set.
+
+```json
+{"jsonrpc":"2.0","id":10,"method":"search","params":{"category":"model","model_order":true,"limit":10}}
+```
+
+For recognized models and model candidates, `get` and `search` return
+`model_identity` with architecture, model name, variant, quantization,
+source, role, tags, download status and evidence. The `display_name` field
+adds the parent folder to generic filename hints such as `model.onnx`.
+Missing identity fields can be `null`. Check
 `tags_truncated` before interpreting a list of registry tags as exhaustive.
 `details.metadata` can include saved `layout`, `storage` and `comparison`
-objects. The socket API never starts a file comparison.
+objects. The `filename:stem` and `path:huggingface_snapshot` evidence flags
+identify name hints derived from the path. A name alone does not promote a
+candidate to a recognized model.
+
+An optional `model_identity.framework_claim` of `"mlx"` records a declaration
+in the Safetensors header or an adjacent indexed configuration. The evidence
+list identifies the source with `header:framework_claim:mlx` or
+`config:framework_claim:mlx`. The top-level `format` remains the container
+format. This field carries no guarantee of runtime compatibility.
+
+When available, `details.metadata.comparison.sha256` covers the entire file.
+`comparison.tensor_sha256` covers named tensors. An Ollama manifest gives
+a declared digest, which Filegnos can record before it hashes any file.
+The socket API never starts a file comparison.
 
 In Python, `Index.models(path=None)` returns a checkpoint report.
-`Index.verify_models(path=None, compare=False)` requires a writable index
-and returns the report with a `verification` section. Set `compare=True`
-to stream candidate files. The [model guide](guide.md#verify-and-compare-models)
+`Index.verify_models(path=None, compare=False, hash_all=False)` requires a
+writable index and returns the report with a `verification` section.
+`compare=True` selects potential duplicates by size or tensor schema.
+`hash_all=True` includes every recognized model in scope, even unique files.
+Each uncached digest requires reading the entire file.
+The [model guide](guide.md#verify-and-compare-models)
 describes the groups, read limits and scope. Check for `stale` files and
 `concurrent_updates` before treating a pass as complete.
 

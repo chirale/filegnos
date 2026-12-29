@@ -2,6 +2,7 @@
   {
     "id": "engines/llama-cpp",
     "title": "llama.cpp",
+    "producer": "Georgi Gerganov",
     "section": "Engines",
     "summary": "Small native tools, a broad community.",
     "related": [
@@ -14,6 +15,7 @@
   {
     "id": "engines/ollama",
     "title": "Ollama",
+    "producer": "Ollama team",
     "section": "Engines",
     "summary": "A model manager and a local serving front door.",
     "portrait": "ollama",
@@ -27,6 +29,7 @@
   {
     "id": "engines/vllm",
     "title": "vLLM",
+    "producer": "UC Berkeley's Sky Computing Lab",
     "section": "Engines",
     "summary": "Serving many requests makes memory a scheduling problem.",
     "portrait": "lab",
@@ -40,13 +43,15 @@
   {
     "id": "engines/mlx-lm",
     "title": "MLX LM",
+    "producer": "Apple",
     "section": "Engines",
     "summary": "Language-model tools built on Apple's MLX framework.",
     "portrait": "lab",
     "related": [
       "engines/omlx",
       "concepts/inference",
-      "concepts/quantization"
+      "concepts/quantization",
+      "concepts/mlx"
     ],
     "file": "engines/mlx-lm.md",
     "portrait_caption": "A research workstation."
@@ -54,6 +59,7 @@
   {
     "id": "engines/unsloth",
     "title": "Unsloth",
+    "producer": "Daniel Han and Michael Han",
     "section": "Engines",
     "summary": "Fine-tuning and inference tools from two brothers.",
     "portrait": "han",
@@ -67,6 +73,7 @@
   {
     "id": "engines/dwarfstar",
     "title": "DwarfStar / ds4",
+    "producer": "Salvatore Sanfilippo",
     "section": "Engines",
     "summary": "A native inference engine by antirez.",
     "portrait": "sanfilippo",
@@ -80,12 +87,14 @@
   {
     "id": "engines/omlx",
     "title": "oMLX",
+    "producer": "Jun Kim",
     "section": "Engines",
     "summary": "MLX-based serving with batching and cache management.",
     "portrait": "jun",
     "related": [
       "engines/mlx-lm",
-      "concepts/kv-cache"
+      "concepts/kv-cache",
+      "concepts/mlx"
     ],
     "file": "engines/omlx.md",
     "portrait_caption": "Local inference on a workstation."
@@ -93,6 +102,7 @@
   {
     "id": "engines/opencode",
     "title": "OpenCode",
+    "producer": "Anomaly",
     "section": "Engines",
     "summary": "A coding-agent client, not an inference engine.",
     "portrait": "terminal",
@@ -106,6 +116,7 @@
   {
     "id": "engines/splash",
     "title": "Splash",
+    "producer": "Inco AI",
     "section": "Engines",
     "summary": "Local Apple silicon inference from Inco AI.",
     "portrait": "lab",
@@ -224,7 +235,9 @@
     "related": [
       "concepts/attention",
       "concepts/kv-cache",
-      "concepts/embeddings"
+      "concepts/embeddings",
+      "concepts/model-weights",
+      "concepts/tensors"
     ],
     "file": "concepts/transformers.md",
     "portrait_caption": "An attention network."
@@ -260,14 +273,103 @@
     "id": "concepts/quantization",
     "title": "Quantization",
     "section": "Concepts",
-    "summary": "Spend fewer bits, then measure the consequences.",
+    "summary": "Read block encodings and estimate how many bits each weight needs.",
     "portrait": "tensor",
     "related": [
+      "concepts/qat",
       "concepts/gguf",
+      "concepts/parameters",
       "engines/llama-cpp"
     ],
     "file": "concepts/quantization.md",
     "portrait_caption": "Tensor data."
+  },
+  {
+    "id": "concepts/qat",
+    "title": "Quantization-aware training (QAT)",
+    "section": "Concepts",
+    "summary": "How simulated rounding during training prepares weights for export.",
+    "related": [
+      "concepts/quantization",
+      "concepts/fine-tuning",
+      "concepts/inference"
+    ],
+    "file": "concepts/qat.md"
+  },
+  {
+    "id": "concepts/model-weights",
+    "title": "Model weights",
+    "section": "Concepts",
+    "summary": "How learned numbers affect a prediction and where they live on disk.",
+    "related": [
+      "concepts/tensors",
+      "concepts/parameters",
+      "concepts/checkpoint"
+    ],
+    "file": "concepts/model-weights.md"
+  },
+  {
+    "id": "concepts/tensors",
+    "title": "Tensors",
+    "section": "Concepts",
+    "summary": "Use a shape and a data type to count values and estimate storage.",
+    "related": [
+      "concepts/model-weights",
+      "concepts/safetensors",
+      "concepts/gguf",
+      "concepts/file-hashes"
+    ],
+    "file": "concepts/tensors.md"
+  },
+  {
+    "id": "concepts/parameters",
+    "title": "Model parameters and size labels",
+    "section": "Concepts",
+    "summary": "Read size labels, estimate storage and distinguish total, active and effective counts.",
+    "related": [
+      "concepts/mixture-of-experts",
+      "concepts/quantization",
+      "concepts/neural-networks",
+      "concepts/tensors"
+    ],
+    "file": "concepts/parameters.md"
+  },
+  {
+    "id": "concepts/mixture-of-experts",
+    "title": "Mixture of experts (MoE)",
+    "section": "Concepts",
+    "summary": "How a router chooses which weights to use for each token.",
+    "related": [
+      "concepts/parameters",
+      "concepts/inference",
+      "concepts/transformers"
+    ],
+    "file": "concepts/mixture-of-experts.md"
+  },
+  {
+    "id": "concepts/model-variants",
+    "title": "Decoding model variants",
+    "section": "Concepts",
+    "summary": "Separate a model's size, training history and release labels from its current encoding.",
+    "related": [
+      "concepts/parameters",
+      "concepts/fine-tuning",
+      "concepts/qat",
+      "concepts/quantization"
+    ],
+    "file": "concepts/model-variants.md"
+  },
+  {
+    "id": "concepts/fine-tuning",
+    "title": "Fine-tuning and instruction variants",
+    "section": "Concepts",
+    "summary": "Recognize Base, Instruct, IT, Chat and LoRA labels.",
+    "related": [
+      "concepts/parameters",
+      "concepts/qat",
+      "engines/unsloth"
+    ],
+    "file": "concepts/fine-tuning.md"
   },
   {
     "id": "concepts/kv-cache",
@@ -298,16 +400,105 @@
   },
   {
     "id": "concepts/gguf",
-    "title": "GGUF and Safetensors",
+    "title": "GGUF",
     "section": "Concepts",
-    "summary": "Containers describe tensors; engines interpret models.",
+    "summary": "Read model names, architecture, quantization and shard numbers in a GGUF file.",
     "portrait": "tensor",
     "related": [
       "concepts/quantization",
-      "concepts/evidence"
+      "concepts/parameters",
+      "concepts/file-hashes",
+      "concepts/safetensors"
     ],
     "file": "concepts/gguf.md",
     "portrait_caption": "Tensor data."
+  },
+  {
+    "id": "concepts/safetensors",
+    "title": "Safetensors",
+    "section": "Concepts",
+    "summary": "Find tensors, optional model titles and the other shards of a download.",
+    "related": [
+      "concepts/gguf",
+      "concepts/model-stores",
+      "concepts/file-hashes",
+      "concepts/mlx"
+    ],
+    "file": "concepts/safetensors.md"
+  },
+  {
+    "id": "concepts/mlx",
+    "title": "MLX",
+    "section": "Concepts",
+    "summary": "How Apple’s array framework and an MLX LM model export fit together.",
+    "related": [
+      "engines/mlx-lm",
+      "concepts/safetensors",
+      "concepts/model-weights",
+      "concepts/tensors"
+    ],
+    "file": "concepts/mlx.md"
+  },
+  {
+    "id": "concepts/onnx",
+    "title": "ONNX",
+    "section": "Concepts",
+    "summary": "A computation graph can refer to weights stored in separate files.",
+    "related": [
+      "concepts/checkpoint",
+      "concepts/inference",
+      "concepts/file-formats"
+    ],
+    "file": "concepts/onnx.md"
+  },
+  {
+    "id": "concepts/pytorch",
+    "title": "PyTorch files (.pt and .pth)",
+    "section": "Concepts",
+    "summary": "Distinguish model state from Python path configuration.",
+    "related": [
+      "concepts/checkpoint",
+      "concepts/safetensors",
+      "concepts/source-code"
+    ],
+    "file": "concepts/pytorch.md"
+  },
+  {
+    "id": "concepts/checkpoint",
+    "title": "Model checkpoints (.ckpt)",
+    "section": "Concepts",
+    "summary": "What a saved training step can contain, from weights to optimizer state.",
+    "related": [
+      "concepts/pytorch",
+      "concepts/safetensors",
+      "concepts/file-hashes"
+    ],
+    "file": "concepts/checkpoint.md"
+  },
+  {
+    "id": "concepts/model-stores",
+    "title": "Model stores, manifests and blobs",
+    "section": "Concepts",
+    "summary": "Trace an Ollama tag or a Hugging Face snapshot back to its files.",
+    "related": [
+      "engines/ollama",
+      "concepts/gguf",
+      "concepts/safetensors",
+      "concepts/file-hashes"
+    ],
+    "file": "concepts/model-stores.md"
+  },
+  {
+    "id": "concepts/file-hashes",
+    "title": "File and tensor hashes",
+    "section": "Concepts",
+    "summary": "Use SHA-256 to compare whole files, tensor data and schemas.",
+    "related": [
+      "concepts/model-stores",
+      "concepts/gguf",
+      "concepts/safetensors"
+    ],
+    "file": "concepts/file-hashes.md"
   },
   {
     "id": "concepts/neural-networks",
@@ -318,7 +509,8 @@
     "related": [
       "people/geoffrey-hinton",
       "people/yann-lecun",
-      "concepts/inference"
+      "concepts/inference",
+      "concepts/model-weights"
     ],
     "file": "concepts/neural-networks.md",
     "portrait_caption": "An attention network."
@@ -346,9 +538,145 @@
     "portrait": "terminal",
     "related": [
       "engines/splash",
-      "concepts/gguf"
+      "concepts/gguf",
+      "concepts/file-formats",
+      "concepts/file-hashes",
+      "concepts/source-code"
     ],
     "file": "concepts/evidence.md",
     "portrait_caption": "A computing terminal."
+  },
+  {
+    "id": "concepts/file-formats",
+    "title": "File formats and detection",
+    "section": "Concepts",
+    "summary": "How suffixes, MIME types and header checks lead to a classification.",
+    "related": [
+      "concepts/evidence",
+      "concepts/executables",
+      "concepts/manifests",
+      "concepts/source-code"
+    ],
+    "file": "concepts/file-formats.md"
+  },
+  {
+    "id": "concepts/executables",
+    "title": "Executables, libraries and scripts",
+    "section": "Concepts",
+    "summary": "Recognize ELF, Mach-O, PE and interpreter signatures.",
+    "related": [
+      "concepts/inference",
+      "concepts/file-formats",
+      "concepts/manifests"
+    ],
+    "file": "concepts/executables.md"
+  },
+  {
+    "id": "concepts/manifests",
+    "title": "Project manifests and package metadata",
+    "section": "Concepts",
+    "summary": "How project names, dependencies and version information reach the index.",
+    "related": [
+      "concepts/source-code",
+      "concepts/model-stores",
+      "concepts/file-formats"
+    ],
+    "file": "concepts/manifests.md"
+  },
+  {
+    "id": "concepts/source-code",
+    "title": "Source code and Git projects",
+    "section": "Concepts",
+    "summary": "Follow source files through repositories, applications, dependencies and caches.",
+    "related": [
+      "concepts/manifests",
+      "concepts/executables",
+      "concepts/evidence"
+    ],
+    "file": "concepts/source-code.md"
+  },
+  {
+    "id": "models/gemma",
+    "title": "Gemma",
+    "section": "Model families",
+    "summary": "Why Gemma 3 mixes attention spans and Gemma 4 can carry two size labels.",
+    "related": [
+      "concepts/attention",
+      "concepts/parameters",
+      "concepts/mixture-of-experts"
+    ],
+    "file": "models/gemma.md"
+  },
+  {
+    "id": "models/qwen",
+    "title": "Qwen",
+    "section": "Model families",
+    "summary": "Read the architecture behind a Qwen checkpoint and the VL suffix on a release.",
+    "related": [
+      "concepts/attention",
+      "concepts/mixture-of-experts",
+      "models/clip"
+    ],
+    "file": "models/qwen.md"
+  },
+  {
+    "id": "models/llama",
+    "title": "Llama",
+    "section": "Model families",
+    "summary": "Meta's language models, a shared GGUF architecture and the llama.cpp runtime.",
+    "related": [
+      "engines/llama-cpp",
+      "concepts/transformers",
+      "models/mistral"
+    ],
+    "file": "models/llama.md"
+  },
+  {
+    "id": "models/deepseek",
+    "title": "DeepSeek",
+    "section": "Model families",
+    "summary": "Why R1 can appear alongside a Qwen or Llama architecture.",
+    "related": [
+      "models/qwen",
+      "models/llama",
+      "concepts/fine-tuning"
+    ],
+    "file": "models/deepseek.md"
+  },
+  {
+    "id": "models/mistral",
+    "title": "Mistral and Mixtral",
+    "section": "Model families",
+    "summary": "How a router changes the work done for each token.",
+    "related": [
+      "concepts/mixture-of-experts",
+      "models/llama",
+      "concepts/parameters"
+    ],
+    "file": "models/mistral.md"
+  },
+  {
+    "id": "models/phi",
+    "title": "Phi",
+    "section": "Model families",
+    "summary": "Why a Phi-4 Mini release can carry a phi3 architecture label.",
+    "related": [
+      "concepts/transformers",
+      "concepts/parameters",
+      "concepts/fine-tuning"
+    ],
+    "file": "models/phi.md"
+  },
+  {
+    "id": "models/clip",
+    "title": "CLIP and multimodal projectors",
+    "section": "Model families",
+    "summary": "How CLIP pairs pictures with words and why a projector can carry the clip label.",
+    "related": [
+      "concepts/embeddings",
+      "models/qwen",
+      "engines/llama-cpp"
+    ],
+    "file": "models/clip.md"
   }
 ]

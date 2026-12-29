@@ -75,6 +75,22 @@ class SemanticTests(unittest.TestCase):
         self.write("config.json", json.dumps({"model_type": "llama", "framework": "mlx"}))
         self.assertEqual(enrich_file(path)["metadata"]["framework_claim"], "mlx")
 
+    def test_explicit_mlx_declaration_preserves_the_safetensors_format(self):
+        for key in ("framework", "format"):
+            with self.subTest(key=key):
+                header = json.dumps({"__metadata__": {key: "mlx", "unused": "private"},
+                                     "w": {"dtype": "U8", "shape": [1], "data_offsets": [0, 1]}}).encode()
+                path = self.write("part.safetensors", struct.pack("<Q", len(header)) + header + b"x")
+                result = enrich_file(path)
+                self.assertEqual(result["format"], "safetensors")
+                self.assertEqual(result["metadata"]["framework_claim"], "mlx")
+                self.assertIn("header:explicit_mlx_claim:not_runtime_verified", result["evidence"])
+                self.assertEqual(result["bytes_read"], 8 + len(header))
+                self.assertNotIn("private", str(result))
+        # MATLAB also uses this suffix for its binary live scripts.
+        self.assertNotIn(quick_classify("notes.mlx", "file", stat.S_IFREG, 1024)["category"],
+                         {"model", "model_candidate"})
+
     def test_gguf_only_reads_header_and_metadata(self):
         key, value = b"general.architecture", b"llama"
         header = b"GGUF" + struct.pack("<IQQ", 3, 1, 1)

@@ -26,6 +26,7 @@ DataTable > .datatable--header { background: #245270; color: #d5f4ed; text-style
 DataTable > .datatable--cursor { background: #b8d7cb; color: #0b1936; text-style: bold; }
 DataTable > .datatable--odd-row { background: #142340; }
 DataTable > .datatable--even-row { background: #101d3c; }
+DataTable > .datatable--fixed { background: #172f50; color: #b6efe4; }
 .toolbar { height: 1; }
 .toolbar Button { min-width: 10; margin-right: 1; }
 Button {
@@ -41,6 +42,10 @@ Button:focus { text-style: bold; background: #ffe28a; color: #08142b; }
 #categories { width: 1fr; min-width: 28; border: double #5ca9bc; }
 .inline-note { width: 1fr; height: 1; padding: 0 1; color: #9abcc9; }
 #filters { height: 3; }
+#source-tools { height: 1; display: none; }
+#source-kind { width: 26; margin-right: 1; }
+#source-back { width: 12; min-width: 10; }
+.selection-detail { height: auto; max-height: 2; background: #122347; color: #ffe28a; padding: 0 1; }
 .filter-row { height: 1; }
 .filter-row Input, .filter-row Select { width: 1fr; margin-right: 1; }
 .filter-row Button { width: 10; min-width: 8; }
@@ -72,6 +77,9 @@ Select > SelectOverlay > .option-list--option-highlighted {
     background: #b8d7cb; color: #0b1936; text-style: bold;
 }
 #library-index { width: 32%; min-width: 25; border: double #5ca9bc; }
+#library-nav { height: 1; }
+#library-back { width: 9; min-width: 9; }
+#library-nav .panel-title { width: 1fr; }
 #library-index Input, #library-index Select { margin: 0; }
 #newspaper { width: 1fr; background: #e4e0d5; color: #171717; padding: 0 1; border: double #aaa79c; scrollbar-size: 1 1; }
 #gazette { text-align: center; text-style: bold; height: 2; border-bottom: heavy #242424; color: #111111; }
@@ -111,7 +119,19 @@ HelpScreen, Inspector, AccountingScreen { align: center middle; background: #000
 #help-box > VerticalScroll, #accounting-box > VerticalScroll { height: 1fr; }
 #inspector-box TabbedContent { height: 1fr; }
 #inspector-box TabPane { padding: 0; }
-#inspect-title { height: auto; max-height: 3; color: #ffe28a; text-style: bold; }
+#record-tab { height: 1fr; }
+#record { height: 1fr; scrollbar-size: 1 1; scrollbar-gutter: stable; }
+#record-head { height: 1; padding-right: 1; background: #245270; color: #d5f4ed; text-style: bold; }
+.record-row { height: auto; min-height: 1; background: #101d3c; }
+.record-row.alternate { background: #162945; }
+.record-field, .record-value { height: auto; padding: 0 1; }
+.record-field { width: 25%; max-width: 24; min-width: 14; }
+.record-row .record-field { color: #ffe28a; text-style: bold; }
+.record-value { width: 1fr; }
+.record-link { width: 19; min-width: 0; height: 1; padding: 0 1; }
+Button.record-link { background: transparent; color: #91e0d3; text-style: underline; content-align: left middle; }
+Button.record-link:hover, Button.record-link:focus { background: #ffe28a; color: #08142b; text-style: bold; }
+#inspect-title { height: 1; color: #ffe28a; text-style: bold; }
 #inspect-message { height: auto; max-height: 3; color: #91e0d3; }
 #metadata, #relations, #context, #accounting-data { height: auto; }
 .compact #area-note { max-height: 2; }

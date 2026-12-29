@@ -1,6 +1,6 @@
 # Inference and training
 ## From the workshop to the engine room
-**Training** adjusts model parameters using examples and an objective. **Inference** uses the learned parameters to produce outputs for new inputs.
+**Training** adjusts [model weights](model-weights) and other parameters using examples and an objective. **Inference** uses the learned parameters to produce outputs for new inputs.
 
 An inference engine handles the computation and often memory allocation, batching, and hardware-specific kernels. A serving layer accepts requests. A client asks for results. Some projects include several of these roles.
 

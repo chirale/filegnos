@@ -126,3 +126,87 @@ class CodeContextTests(unittest.TestCase):
         for key in ("venv", "cache", "dependency", "summary", "language"):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 self.index.search(**{key: 1})
+
+    def test_source_groups_keep_monorepo_apps_and_installed_code_separate(self):
+        self.write("checkout/.git")
+        self.write("checkout/pyproject.toml", '[project]\nname = "Platform"')
+        self.write("checkout/main.py", "pass")
+        self.write("checkout/src/util.py", "#")
+        self.write("checkout/apps/web/package.json", '{"name":"@team/frontend"}')
+        self.write("checkout/apps/web/app.js", "web")
+        self.write("checkout/apps/web/node_modules/lib/package.json", '{"name":"lib"}')
+        self.write("checkout/apps/web/node_modules/lib/big.js", "lib" * 100)
+        self.write("checkout/external/.git")
+        self.write("checkout/external/sub.py")
+        self.write("checkout/dev/pyvenv.cfg")
+        self.write("checkout/dev/activate.py")
+        self.write("checkout/dev/lib/site-packages/pkg.py")
+        self.write("checkout/dev/lib/site-packages/.cache/data.py")
+        self.write("standalone/go.mod")
+        self.write("standalone/main.go")
+        self.write("loose.py")
+        self.index.scan(self.root)
+        self.index.enrich()
+        all_groups = self.index.source_groups()
+        summary = all_groups["summary"]
+        self.assertEqual(summary, dict(groups=9, files=10, bytes=308, repositories=2, applications=3,
+                                       by_kind=dict(git=4, application=1, dependency=2, venv=1, cache=1, loose=1)))
+        groups = {g["path"]: g for g in all_groups["groups"]}
+        checkout = canonical(self.root / "checkout")
+        own = groups[checkout]
+        self.assertEqual((own["kind"], own["application"], own["files"], own["bytes"]),
+                         ("git", "Platform", 2, 5))
+        web = groups[canonical(self.root / "checkout/apps/web")]
+        self.assertEqual((web["repository"], web["application"], web["kind"]),
+                         (checkout, "@team/frontend", "git"))
+        self.assertIsNone(groups[canonical(self.root / "checkout/external")]["manifest"])
+        self.assertEqual(groups[canonical(self.root / "standalone")]["application"], "standalone")
+        modules = groups[canonical(self.root / "checkout/apps/web/node_modules")]
+        self.assertEqual((modules["kind"], modules["manifest"]), ("dependency", web["manifest"]))
+        packages = groups[canonical(self.root / "checkout/dev/lib/site-packages")]
+        self.assertTrue(packages["dependency"] and packages["venv"])
+        self.assertEqual(packages["kind"], "dependency")
+        for g in groups.values():
+            members = self.index.source_groups(group=g["group"])
+            self.assertEqual(members["summary"]["matches"], g["files"])
+            self.assertEqual(sum(f["size"] for f in members["nodes"]), g["bytes"])
+            for f in members["nodes"]:
+                for key in ("repository", "manifest", "application", "cache", "venv", "dependency"):
+                    self.assertEqual(f[key], g[key])
+
+        page = self.index.source_groups(kind="git", limit=1, offset=1)
+        self.assertEqual(page["summary"], dict(summary, groups=3))
+        self.assertEqual(page["groups"], [web])
+        self.assertEqual(self.index.source_groups(kind="dependency", offset=2)["groups"], [])
+        # A much larger dependency was excluded BEFORE paging through the Git group.
+        member = self.index.source_groups(group=own["group"], limit=1, offset=1)
+        self.assertEqual(member["summary"]["matches"], 2)
+        self.assertEqual([f["name"] for f in member["nodes"]], ["util.py"])
+
+    def test_registry_and_archive_rules_require_exact_path_components(self):
+        for folder in (".cargo/registry/src/mirror/pkg", "cache/uv/archive-v0/pkg",
+                       "cargo/registry/src", "working/src", "cache/uv/archive-version",
+                       "working/uv/archive-v0"):
+            self.write(folder + "/Cargo.toml")
+            self.write(folder + "/main.rs")
+        self.index.scan(self.root)
+        groups = self.index.source_groups()["groups"]
+        self.assertEqual([g["kind"] for g in groups], ["application"] * 4 + ["dependency", "cache"])
+        self.assertEqual([g["path"] for g in groups[-2:]], [canonical(self.root / ".cargo/registry/src"),
+                                                             canonical(self.root / "cache/uv/archive-v0")])
+        for key, folder in (("dependency", ".cargo/registry/src/mirror/pkg"),
+                            ("cache", "cache/uv/archive-v0/pkg")):
+            path = canonical(self.root / folder / "main.rs")
+            self.assertTrue(self.index.get(path)[key])
+            self.assertEqual([r["path"] for r in self.index.search(category="source", **{key: True})], [path])
+
+    def test_one_malformed_unicode_name_keeps_other_source_groups_available(self):
+        self.write("bad/package.json", r'{"name":"\ud800"}')
+        self.write("bad/index.js")
+        self.write("good/package.json", '{"name":"Good"}')
+        self.write("good/index.js")
+        self.index.scan(self.root)
+        self.index.enrich()
+        groups = self.index.source_groups()["groups"]
+        self.assertEqual(len(groups), 2)
+        self.assertIn("Good", [g["application"] for g in groups])

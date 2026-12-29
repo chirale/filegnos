@@ -11,10 +11,33 @@ import tempfile
 import unittest
 from unittest import mock
 
-from filegnos_tui.library import Article, load_articles
+from filegnos_tui.library import Article, engine_article_id, load_articles, producer_for
 
 
 class LibraryTests(unittest.TestCase):
+    def test_engine_producers_are_attributed_to_the_exact_dossier(self):
+        articles = {article.id: article for article in load_articles()}
+        for engine in ("llama.cpp", "ollama", "vllm", "mlx_lm", "unsloth", "dwarfstar",
+                       "omlx", "opencode", "splash"):
+            with self.subTest(engine=engine):
+                article = articles[engine_article_id(engine)]
+                self.assertTrue(article.producer)
+                self.assertIn(article.producer, article.body)
+                self.assertEqual(producer_for({"engine": engine}, articles), (article.producer, "Library"))
+        self.assertEqual(engine_article_id("LLAMA.cpp"), "engines/llama-cpp")
+        self.assertEqual(engine_article_id("mlx_lm"), "engines/mlx-lm")
+        self.assertEqual(producer_for({"engine": "llama"}, articles), ("—", "—"))
+        self.assertEqual(producer_for({}, articles), ("—", "—"))
+
+    def test_engine_package_credit_overrides_library_attribution(self):
+        articles = {article.id: article for article in load_articles()}
+        row = {"engine": "opencode", "producer": "CLI distributor"}
+        self.assertEqual(producer_for(row, articles), ("CLI distributor", "Metadata"))
+        for missing in (None, "", "  ", "unknown", "—"):
+            row["producer"] = missing
+            self.assertEqual(producer_for(row, articles), ("Anomaly", "Library"))
+        self.assertEqual(producer_for(row, {}), ("—", "—"))
+
     def test_curated_articles_have_sources_portraits_and_valid_related_links(self):
         articles = load_articles()
         by_id = {article.id: article for article in articles}
@@ -313,7 +336,9 @@ class LibraryTests(unittest.TestCase):
             self.assertIn("```md\n[Example](docs/guide.md)\n```", main.replace("\r\n", "\n"))
             self.assertIn("[Main](article:project/README.md)", articles["project/docs/guide.md"].body)
             self.assertIn("[Same page](#details)", articles["project/docs/guide.md"].body)
-            self.assertEqual(articles["project/README.md"].source, str(root / "README.md"))
+            self.assertEqual(articles["project/README.md"].source, "Project documentation · README.md")
+            self.assertEqual(articles["project/docs/guide.md"].source, "Project documentation · docs/guide.md")
+            self.assertFalse(any(str(root) in a.source for a in articles.values()))
 
     def test_explicit_docs_replace_project_docs_and_do_not_walk_other_directories(self):
         with tempfile.TemporaryDirectory() as temporary:

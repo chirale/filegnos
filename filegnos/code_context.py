@@ -11,6 +11,17 @@ _VENV = {".venv", "venv", ".virtualenv", ".virtualenvs"}
 _CACHE = {".cache", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
           ".npm", ".pnpm-store", ".yarn-cache"}
 _DEPENDENCY = {"node_modules", "site-packages", "dist-packages", "vendor"}
+_CARGO_SOURCE = os.sep + os.path.join(".cargo", "registry", "src")
+_UV_CACHE = os.sep + os.path.join("cache", "uv")
+
+
+def dependency_directory(path, name):
+    return name in _DEPENDENCY or (name == "src" and path.lower().endswith(_CARGO_SOURCE))
+
+
+def cache_directory(path, name):
+    return name in _CACHE or (name.startswith("archive-v") and name.removeprefix("archive-v").isdigit()
+                              and os.path.dirname(path).lower().endswith(_UV_CACHE))
 
 
 class CodeContext:
@@ -45,8 +56,8 @@ class CodeContext:
                 else context["repository"],
                 manifest=directory["manifest"] or context["manifest"],
                 venv=context["venv"] or name in _VENV or bool(directory["venv"]),
-                cache=context["cache"] or name in _CACHE,
-                dependency=context["dependency"] or name in _DEPENDENCY,
+                cache=context["cache"] or cache_directory(directory["path"], name),
+                dependency=context["dependency"] or dependency_directory(directory["path"], name),
             )
             self.directories[directory["path"]] = context
         return context
@@ -61,7 +72,7 @@ class CodeContext:
         engine = engines.context(self.db, node)
         if engine:
             node["engine_context"] = engine
-        if node["category"] == "model":
+        if node["category"] in {"model", "model_candidate"}:
             node["model_identity"] = engines.model_identity(self.db, node)
         return node
 
@@ -84,13 +95,25 @@ def _count(summary, row):
         ast["relations"] += row["relations"]
 
 
-def search(index, query, category, limit, offset, language, summary, **filters):
+def _model_key(index, row):
+    """Resolve names from the same checkpoint evidence as get(), including store links."""
+    node = index._row(row)
+    name = engines.model_identity(index.db, node)["display_name"]
+    digest = node["details"].get("metadata", {}).get("comparison", {}).get("sha256")
+    if node["semantic_status"] in {"pending", "stale"}:
+        digest = None
+    return name.casefold(), digest or "~", node["path"]
+
+
+def search(index, query, category, limit, offset, language, summary, model_order=False, **filters):
     """Filter before paging, counting paths rather than distinct files."""
     for key in ("venv", "cache", "dependency"):
         if filters[key] is not None and type(filters[key]) is not bool:
             raise ValueError(f"{key} must be a boolean")
     if type(summary) is not bool:
         raise ValueError("summary must be a boolean")
+    if type(model_order) is not bool or (model_order and category not in {"model", "model_candidate"}):
+        raise ValueError("model_order must be a boolean and requires category model or model_candidate")
     filters = {key: value for key, value in filters.items() if value is not None}
     context = CodeContext(index.db)
     conditions, params = [], []
@@ -116,8 +139,8 @@ def search(index, query, category, limit, offset, language, summary, **filters):
             after_prefix = prefix[:-1] + chr(ord(os.sep) + 1)
             params.extend((directory, prefix, after_prefix))
     where = " WHERE " + " AND ".join(conditions) if conditions else ""
-    order = " ORDER BY tree_size DESC,path"
-    if not filters and not summary:
+    order = "" if model_order else " ORDER BY tree_size DESC,path"
+    if not filters and not summary and not model_order:
         rows = index.db.execute("SELECT * FROM nodes" + where + order + " LIMIT ? OFFSET ?",
                                 (*params, limit, offset))
         return [context.annotate(index._row(row)) for row in rows]
@@ -125,8 +148,12 @@ def search(index, query, category, limit, offset, language, summary, **filters):
     # The full set may contain millions of entries. Keep bodies and complete
     # symbol lists out of the sort, and fetch full rows only for the page.
     fields = "path,parent,kind"
+    if model_order or summary:
+        fields += ",semantic_status"
+    if model_order:
+        fields += ",root,category,format,quick,evidence,details"
     if summary:
-        fields += """,semantic_status,
+        fields += """,
             CASE WHEN json_extract(quick,'$.category')='source'
                  THEN json_extract(quick,'$.format') END AS language,
             json_extract(details,'$.metadata.parser')='python-ast' AS parsed,
@@ -136,6 +163,7 @@ def search(index, query, category, limit, offset, language, summary, **filters):
     counts = dict(matches=0, sources=0, ast=dict(eligible=0, parsed=0, truncated=0,
                   symbols=0, relations=0, pending=0, stale=0, skipped=0, error=0))
     nodes = []
+    model_keys = []
     for row in index.db.execute("SELECT " + fields + " FROM nodes" + where + order, params):
         if filters:
             actual = context.for_node(row)
@@ -143,11 +171,18 @@ def search(index, query, category, limit, offset, language, summary, **filters):
                 continue
         if summary:
             _count(counts, row)
-        if offset:
+        if model_order:
+            model_keys.append(_model_key(index, row))
+        elif offset:
             offset -= 1
         elif len(nodes) < limit:
             full = index.db.execute("SELECT * FROM nodes WHERE path=?", (row["path"],)).fetchone()
             nodes.append(context.annotate(index._row(full)))
             if len(nodes) == limit and not summary:
                 break
+    if model_order:
+        model_keys.sort()
+        for _, _, path in model_keys[offset:offset + limit]:
+            full = index.db.execute("SELECT * FROM nodes WHERE path=?", (path,)).fetchone()
+            nodes.append(context.annotate(index._row(full)))
     return dict(nodes=nodes, summary=counts) if summary else nodes

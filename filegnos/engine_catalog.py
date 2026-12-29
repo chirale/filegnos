@@ -28,6 +28,7 @@ _PROGRAMS = {
 }
 PROGRAM_NAMES = tuple(_PROGRAMS)
 FILENAMES = tuple(name + suffix for name in PROGRAM_NAMES for suffix in ("", ".exe"))
+_ENGINE_NAMES = frozenset(family for family, _ in _PROGRAMS.values())
 
 
 def identify(path):
@@ -49,6 +50,16 @@ def is_engine(path):
 
 def names_for(engine):
     return tuple(name for name, (family, _) in _PROGRAMS.items() if family == engine)
+
+
+def package_engine(name):
+    """Only explicit package names, including OpenCode's per-platform npm packages."""
+    if not isinstance(name, str) or len(name) > 256:
+        return None
+    name = name.lower().replace("-", "_")
+    if name in {"opencode_ai", "@opencode/cli"} or name.startswith("@opencode/cli_"):
+        return "opencode"
+    return name if name in _ENGINE_NAMES else None
 
 
 def legacy_candidates(search):

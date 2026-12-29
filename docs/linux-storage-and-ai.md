@@ -15,8 +15,8 @@ on the same machine.
 We ran `Index.scan("/")` as an unprivileged user. A local adapter for
 `Index._excluded` skipped `/proc`, `/sys`, `/dev`, `/run`, `/tmp`, and the
 private directory used for the test. We applied the same exclusions to
-ncdu 2.9.2 and GNU du 9.12. The scan covered mounted subvolumes such as
-`/home`, whose `st_dev` differed from that of `/`. The filesystem remained
+ncdu 2.9.2 and GNU du 9.12. The scan covered mounted subvolumes with different
+device IDs. The filesystem remained
 active throughout the test, so the tools could observe different file versions.
 
 The metadata scan took about 156 seconds. It recorded 1,344,704 distinct
@@ -43,11 +43,10 @@ directory and counting each inode marked `hlnkc` once per device.
 
 - The 1,160,485 regular file paths represented 1,074,670 distinct device and
   inode pairs. Both tools recorded 85,815 additional names. Filegnos found
-  72,478 groups with multiple names. For example, `/usr/bin/e2fsck` and its
-  three `fsck.ext*` hard links accounted for 356,568 bytes by inode and
-  1,426,272 bytes in the original `tree` output.
-- Filegnos assigned zero bytes to the 65,449 symbolic links. It recorded
-  `/bin` as a link and indexed no paths under `/bin/`.
+  72,478 groups with multiple names. The original `tree` output counted
+  every hard link separately.
+- Filegnos assigned zero bytes to the 65,449 symbolic links and did not
+  descend into linked directories.
 - With directories and other filesystem objects included, ncdu reported
   466,903,326,720 allocated bytes and `du -B1` reported 466,904,002,560.
   Comparing the original `tree` output directly with ncdu's default total
@@ -55,8 +54,7 @@ directory and counting each inode marked `hlnkc` once per device.
   how they counted hard links, which size they used, and which objects
   they included.
 
-Most of the difference for regular files was under `/home`. A second ncdu
-export with `-e` allowed a path-by-path comparison. Sizes and block counts
+A second ncdu export with `-e` allowed a path-by-path comparison. Sizes and block counts
 matched for 1,160,376 files. All 89 other paths common to both inventories
 also differed in timestamp. The later export added 31 paths and omitted 20.
 These changes document concurrent activity. They cannot reconstruct the
@@ -116,14 +114,12 @@ classification. The additional checks below were separate from this count.
 | Five extensionless files (6.59 GiB) targeted by `.safetensors` symlinks remained classified as `file`. A separate call to `_safetensors` accepted all five headers. | Use the link name as a hint. Check the indexed regular file's identity and ensure it is within the root before reading it. |
 | Of 30 GGUF files, 27 retained category `model` with status `skipped`. Two declared no tensors, and one name ended in `.partial`. | Report format, role, possible download interruption, and parser status separately. Test large arrays, vocabulary files, and interrupted downloads. |
 | Of 336 ONNX candidates, 298 were under a `test` directory. At least 16 `.pth` files were in `site-packages`. | Expose test context. Distinguish Python path configuration from possible checkpoints using bounded reads without deserializing pickle data. |
-| One `ollama` and two `llama-server` executables were ELF candidates totaling 26.37 MiB allocated. | Distinguish executables, installations, libraries, and weights. Record path and manifest evidence and leave runtime compatibility unknown. |
+| Several executable candidates shared installation directories with supporting libraries. | Distinguish executables, installations, libraries, and weights. Record path and manifest evidence and leave runtime compatibility unknown. |
 
 The `model` category contained 35 files totaling 255.06 GiB, including five
 Safetensors files. Recognizing a header cannot establish whether the weights
-are usable. The 26.37 MiB figure covered only the three executables. The
-Ollama library directories and a local llama.cpp build also contained 60
-files classified as `program` with an apparent size of 1.37 GiB. Recording
-runtime context separately would preserve those classifications.
+are usable. Recording runtime context separately lets supporting files
+keep their original classifications.
 
 ### 3. Distinguish project source from installed dependencies
 
@@ -151,8 +147,7 @@ and after reading each file. It read 203.16 GiB of logical data and found
 reduce the apparent total by 39,374,225,276 bytes (36.67 GiB).
 
 For three pairs, `btrfs filesystem du --raw` reported zero exclusive bytes
-for both files. In the fourth pair, one file had 6.81 GiB of exclusive
-data and the other had none. Other references may exist outside the set,
+for both files. Only one file in the fourth pair had exclusive data. Other references may exist outside the set,
 including in snapshots. These measurements do not establish how much
 space deletion would free.
 

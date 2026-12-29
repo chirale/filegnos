@@ -153,6 +153,8 @@ def parser():
     models.add_argument("--verify", action="store_true", help="Check headers, tensor ranges and storage")
     models.add_argument("--compare", action="store_true",
                         help="Verify and fully hash potential duplicates and matching tensor schemas")
+    models.add_argument("--hash-all", action="store_true",
+                        help="Verify and hash every recognized model in scope, including unique files")
     usage = sub.add_parser("usage", help="Export regular-file totals, categories, hard links and coverage as JSON")
     usage.add_argument("path")
     usage.add_argument("--limit", type=_natural, help="Page branch, alias and gap details only (default: all)")
@@ -278,8 +280,8 @@ def main(argv=None):
             elif args.command == "engines":
                 _json(index.engines(limit=args.limit, offset=args.offset))
             elif args.command == "models":
-                if args.verify or args.compare:
-                    _json(index.verify_models(args.path, compare=args.compare))
+                if args.verify or args.compare or args.hash_all:
+                    _json(index.verify_models(args.path, compare=args.compare, hash_all=args.hash_all))
                 else:
                     _json(index.models(args.path))
             elif args.command == "usage":

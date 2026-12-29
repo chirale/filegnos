@@ -2,11 +2,10 @@
   "schema_version": 1,
   "acquired_at": "2026-12-29",
   "original_archive": {
-    "location": "~/Documents/filegnos-original",
     "bundled": false,
-    "note": "The six active source records identify photographs archived outside the checkout. The Turing 1951 photograph and adaptation are excluded pending rights clarification; their review record is preserved in ~/Documents/filegnos-original/review-pending/turing-review.json."
+    "note": "The six source filenames refer to a separate archive. The Turing photograph and adaptation are excluded pending rights clarification."
   },
-  "provenance_note": "Rights and credit information supplied in immagini-pubbliche-filegnos.md and the linked source records; this registry preserves those declarations, not an independent rights-chain determination.",
+  "provenance_note": "This registry preserves the supplied credits and linked source declarations without independently verifying the chain of rights.",
   "sources": {
     "hinton": {
       "person": "Geoffrey Hinton",

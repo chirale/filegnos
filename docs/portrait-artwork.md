@@ -1,12 +1,10 @@
 # Newspaper portrait artwork
 
-The encyclopedia includes six PNG adaptations of the supplied photographs
-whose filenames end in `-original`. The photographs' source records were
-provided in `immagini-pubbliche-filegnos.md` and are preserved in
-[`SOURCES.md`](../filegnos_tui/content/portraits/SOURCES.md). The original files
-are archived unchanged, with their embedded metadata, in the user's
-`~/Documents/filegnos-original` directory. They are outside the checkout and
-are not required at runtime.
+The encyclopedia includes six PNG adaptations of photographs. The
+[source records](../filegnos_tui/content/portraits/SOURCES.md) identify
+the originals by filenames ending in `-original` before the extension.
+A separate archive preserves the original files and their embedded metadata.
+The terminal atlas needs only the packaged adaptations.
 
 Each photograph was inspected and edited with the built-in **image_gen** tool,
 one call per asset. No CLI/API fallback was used. The output follows the source
@@ -70,16 +68,15 @@ document provenance without implying an attribution requirement. Rights labels
 are kept out of the caption in every case.
 
 Georgi Gerganov has no image or text portrait, including in the llama.cpp
-dossier. His biographical article remains available. The previously generated
-PNGs were archived by the user outside the repository and are not restored or
-assigned the photographs' licenses. Other engine and concept cards retain
-their existing text illustrations.
+dossier. His biographical article remains available. Earlier generated PNGs
+are excluded from the package and from the photographs' licenses.
+Other engine and concept cards retain their existing text illustrations.
 
 Alan Turing's 1951 photo adaptation is excluded from the checkout, wheel and
 source distribution while its public-domain rationale is unresolved. Commons
 declares public domain, while the National Portrait Gallery asserts rights and
 offers a restricted license for the portrait. The PNG, prompt and historical
-source record are preserved in `~/Documents/filegnos-original/review-pending`.
+source record remain archived separately pending review.
 His biography uses the existing text portrait without a photographic caption or
 copyright footer. The exclusion is a distribution decision, not a finding that
 the Commons declaration is legally invalid.

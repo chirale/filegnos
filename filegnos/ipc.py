@@ -11,6 +11,7 @@ import stat
 import threading
 import time
 
+from .source_groups import KINDS as SOURCE_KINDS
 from .state import socket_path
 from .usage import METRICS
 
@@ -186,8 +187,10 @@ class IndexServer:
                 "max_frame_bytes": MAX_FRAME, "max_page_items": MAX_PAGE,
                 "access_control": "directory ACL" if os.name == "nt" else "owner-only directory",
                 "metrics": list(METRICS),
+                "engine_grouping": True,
+                "model_order": True,
                 "methods": ["capabilities", "status", "get", "children", "usage", "search",
-                            "engines", "relations", "context"]}
+                            "source_groups", "engines", "relations", "context"]}
 
     def _dispatch(self, method, params):
         if method in {"capabilities", "status"}:
@@ -196,11 +199,12 @@ class IndexServer:
             return self.capabilities() if method == "capabilities" else self.index.status()
         allowed = {"get": {"path"}, "children": {"path", "limit", "offset", "metric"},
                    "usage": {"path", "limit", "offset", "metric"},
-                   "engines": {"limit", "offset"},
+                   "engines": {"limit", "offset", "grouped"},
+                   "source_groups": {"kind", "group", "limit", "offset"},
                    "relations": {"path", "limit", "offset"},
                    "context": {"path", "max_bytes", "limit"},
                    "search": {"query", "category", "limit", "offset", "language", "repository",
-                              "manifest", "venv", "cache", "dependency", "summary"}}
+                              "manifest", "venv", "cache", "dependency", "summary", "model_order"}}
         if method not in allowed:
             raise RPCError(-32601, "Method not found")
         if set(params) - allowed[method]:
@@ -221,7 +225,18 @@ class IndexServer:
             raise RPCError(-32602, "limit must be an integer in 1..200")
         offset = _integer(params, "offset", 0, 1_000_000_000)
         if method == "engines":
-            return self.index.engines(limit=limit, offset=offset)
+            grouped = params.get("grouped", False)
+            if type(grouped) is not bool:
+                raise RPCError(-32602, "grouped must be a boolean")
+            return self.index.engines(limit=limit, offset=offset, grouped=grouped)
+        if method == "source_groups":
+            kind = _string(params, "kind", maximum=32) if "kind" in params else None
+            group = _string(params, "group") if "group" in params else None
+            if kind is not None and kind not in SOURCE_KINDS:
+                raise RPCError(-32602, "Unknown source kind")
+            if group is not None and (not group or kind is not None):
+                raise RPCError(-32602, "Expected a nonempty source group without a kind filter")
+            return self.index.source_groups(limit=limit, offset=offset, kind=kind, group=group)
         options = {}
         if method == "search":
             category = params.get("category")
@@ -232,11 +247,13 @@ class IndexServer:
                     options[name] = _string(params, name, maximum=128 if name == "language" else 32768)
                     if not options[name]:
                         raise RPCError(-32602, f"{name} must not be empty")
-            for name in ("venv", "cache", "dependency", "summary"):
+            for name in ("venv", "cache", "dependency", "summary", "model_order"):
                 if name in params:
                     if type(params[name]) is not bool:
                         raise RPCError(-32602, f"{name} must be a boolean")
                     options[name] = params[name]
+            if options.get("model_order") and category not in {"model", "model_candidate"}:
+                raise RPCError(-32602, "model_order requires category model or model_candidate")
             return self.index.search(query=_string(params, "query", "", 4096),
                                      category=category, limit=limit, offset=offset, **options)
         if "metric" in params:

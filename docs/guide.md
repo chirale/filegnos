@@ -210,7 +210,8 @@ reprocess every `ready` record. `--max-bytes` accepts 64 to 1,048,576 bytes
 **per file**. Python source and supported manifests must fit in full.
 Header parsers may retain partial results.
 
-The queue favors files promoted in the browser, then manifest paths, blobs
+The queue favors files promoted in the browser, then package records next to
+recognized engine commands. Next come manifest paths, blobs
 referenced by Ollama manifests, and Safetensors alias targets. Candidates
 for models and engines, other blob paths, and `config.json` also get priority.
 Files at least 64 MiB come before other remaining files. Recency breaks ties
@@ -247,8 +248,9 @@ descending `tree_size`, then path.
   recognized manifests, the lexicographically first path wins.
 - `--venv` looks for `pyvenv.cfg` or environment directory names such as
   `.venv`, `venv`, `.virtualenv`, and `.virtualenvs`. `--dependency` recognizes
-  `node_modules`, `site-packages`, `dist-packages`, and `vendor`. `--cache`
-  recognizes names such as `.cache`, `__pycache__`, and `.pytest_cache`.
+  `node_modules`, `site-packages`, `dist-packages`, `vendor`, and
+  `.cargo/registry/src`. `--cache` recognizes names such as `.cache`,
+  `__pycache__`, `.pytest_cache`, and versioned `cache/uv/archive-vN` directories.
 - Omit a filter to allow either value. Use its `--no-` form to exclude
   matches. These filters operate independently on **each path**, even when
   two paths share an inode. Filtering leaves the inventory intact.
@@ -346,6 +348,14 @@ CLI candidate for [Inco's Apple-silicon runtime](https://github.com/incoai/splas
 A name match does not verify a particular installation. The category filter in `find` returns full
 nodes for engine candidates only.
 
+Where one matching package record is available, the engine row can include
+a producer or author, version and the path to the metadata.
+The first writer opening an older index queues those records for enrichment.
+The next enrichment pass can supply these fields without a new scan.
+In [F5 Engines](tui.md#directory-search-and-evidence), a `*` before the
+producer means the name comes from the bundled Library because package
+metadata did not supply it. The version always comes from the indexed package.
+
 An application using the [engines API](api.md#list-engine-candidates) can
 choose among installations, recheck permissions and file identity, and
 verify that the selected server can load the requested model. An empty
@@ -384,6 +394,7 @@ have overstated the number of blobs.
 | --- | --- |
 | GGUF | The parser checks v2/v3 headers and selected metadata. Check the tensor count, parser status, and download markers separately. A vocabulary can have zero tensors. |
 | Safetensors | The parser checks the JSON header and tensor descriptors. Header checks alone cannot establish that the weights are usable or compatible with MLX. |
+| MLX | Look for a framework declaration in the Safetensors header or an indexed sibling configuration. A generic quantization setting alone cannot identify MLX. Use `models --verify` to refresh header evidence for previously indexed containers. |
 | `config.json` | Selected fields describe the declared configuration. A runtime still needs to check compatibility. |
 | ONNX | The candidate record can flag a path under `test` or `tests`. An extension alone cannot identify the intended use. |
 | `.pth` under `site-packages` or `dist-packages` | A text check reads up to 8 KiB within the file budget. ZIP or pickle signatures are hints only. Filegnos never unpickles the data. |
@@ -402,15 +413,17 @@ link also updates alias relationships in that root.
 
 ### Verify and compare models
 
-Run these commands after scanning and enriching all stores and download
-directories of interest. A plain `models` query lists recognized containers
-from the checkpoint. An optional indexed path restricts **both** the report
-and the comparison to that file or subtree. Omit it to compare across roots.
+After scanning and enriching the stores of interest, choose a command below.
+A plain `models` query lists recognized containers from the checkpoint.
+`--compare` and `--hash-all` can read entire files. An optional indexed path
+restricts **both** the report and the reads to that file or subtree.
+Omit it to compare across roots.
 
 ```sh
 python -m filegnos models
 python -m filegnos models /path/to/models --verify
 python -m filegnos models --compare
+python -m filegnos models /path/to/models --hash-all
 ```
 
 **Read the inventory.** Each entry in `files` separates `architecture`,
@@ -441,11 +454,23 @@ is `checked`, `incomplete`, `invalid`, or `unsupported`. Consult `reason`,
 files. A download marker is separate evidence. A checked layout can still
 contain corrupt values or have an incomplete filename marker.
 
-**Compare contents.** `--compare` includes verification. It streams distinct
-files with matching sizes or matching tensor schemas, using at most two
-readers. The first comparison can be expensive. Check `verification.hashed_bytes`
-and `hashes_reused` for the work done on this invocation. Filegnos caches
-digests until a scan detects a changed fingerprint or the extractor changes.
+**Choose which files to hash.** Both options include verification.
+
+- Use `--compare` to look for duplicates. Filegnos selects distinct files
+  that share a size or a tensor schema with another file in scope.
+- Use `--hash-all` to save a whole-file SHA-256 for every recognized model
+  in scope, including unique files. Files still classified as
+  `model_candidate` are outside this pass.
+
+Each uncached hash requires a full read, using at most two readers at once.
+The first pass over a large collection can read hundreds of gigabytes.
+Pass a file or directory to limit the work. Check `verification.hashed_bytes`,
+`verification.hashed_files` and `verification.hashes_reused` to see the cost.
+Filegnos reuses saved digests while the file fingerprint and layout remain
+unchanged. A plain `models` query and the terminal atlas only read the index.
+The atlas shows the first 12 hexadecimal digits in **Hash** and all 64 in
+the inspector's **Record** tab. Compare the full values to confirm a match.
+
 If a file changes during comparison, rescan it and rerun enrichment.
 A concurrent index update takes precedence over the comparison.
 

@@ -6,6 +6,6 @@ Backpropagation computes how an objective changes with parameters by propagating
 
 Convolutional networks, recurrent networks, and Transformers use different structures. None is a literal reconstruction of a human brain.
 
-**On disk:** parameters are commonly stored as tensors. The program and architecture supply the operations that give those numbers meaning.
+A neural network usually stores its [model weights](model-weights) and other parameters in [tensors](tensors). The program and architecture supply the operations that give those numbers meaning.
 
 Source: [Nobel scientific background on neural networks](https://www.nobelprize.org/uploads/2024/10/advanced-physicsprize2024-2.pdf).

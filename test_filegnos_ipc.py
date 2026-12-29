@@ -57,6 +57,8 @@ class ProtocolTests(unittest.TestCase):
         caps = self.rpc("capabilities")["result"]
         self.assertEqual(caps["api_version"], 1)
         self.assertIn("engines", caps["methods"])
+        self.assertTrue(caps["engine_grouping"])
+        self.assertTrue(caps["model_order"])
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp).resolve() / "index.sqlite"
             root = db.parent / "tools"
@@ -74,12 +76,43 @@ class ProtocolTests(unittest.TestCase):
                                  [("dwarfstar", "server"), ("opencode", "client")])
                 self.assertTrue(all(r["runtime_compatibility"] == "unknown" for r in rows))
                 self.assertEqual(self.rpc("engines", {"limit": 1})["result"], rows[:1])
+                self.assertEqual(self.rpc("engines", {"grouped": True, "limit": 1})["result"],
+                                 reader.engines(grouped=True, limit=1))
                 self.assertEqual(self.rpc("engines", {"offset": 2})["result"], [])
                 page = self.rpc("engines", {"limit": 1, "offset": 1})["result"]
                 self.assertEqual(page, rows[1:])
             with redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(cli.main(["--db", str(db), "engines", "--limit", "1", "--offset", "1"]), 0)
             self.assertEqual(json.loads(output.getvalue()), page)
+
+    def test_source_groups_are_paged_and_use_only_the_saved_checkpoint(self):
+        from filegnos import Index
+
+        self.assertIn("source_groups", self.rpc("capabilities")["result"]["methods"])
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp).resolve() / "index.sqlite"
+            root = db.parent / "repo"
+            root.mkdir()
+            (root / ".git").touch()
+            source = root / "main.py"
+            source.write_bytes(b"pass")
+            with Index(db) as writer:
+                writer.scan(root)
+            source.unlink()
+            with Index(db, read_only=True) as reader:
+                self.server.index = reader
+                result = self.rpc("source_groups", {"kind": "git", "limit": 1})["result"]
+                self.assertEqual(result["summary"]["repositories"], 1)
+                self.assertEqual(result["groups"][0]["bytes"], 4)
+                group = result["groups"][0]["group"]
+                members = self.rpc("source_groups", {"group": group})["result"]
+                self.assertEqual([f["name"] for f in members["nodes"]], ["main.py"])
+                self.assertEqual(self.rpc("source_groups", {"group": group, "offset": 1})["result"],
+                                 {"summary": {"matches": 1}, "nodes": []})
+        for params in ({"kind": "all"}, {"group": ""}, {"group": []}, {"limit": 201},
+                       {"group": "/root", "kind": "git"}, {"unknown": True}):
+            with self.subTest(params=params):
+                self.assertEqual(self.rpc("source_groups", params)["error"]["code"], -32602)
 
     def test_invalid_requests(self):
         for raw, code in ((b"{broken}", -32700), (b"x" * (MAX_FRAME + 1), -32600),
@@ -91,12 +124,15 @@ class ProtocolTests(unittest.TestCase):
 
     def test_parameter_bounds(self):
         for params in ({"limit": 0}, {"limit": 201}, {"offset": -1}, {"limit": True}, {"limit": "100"},
-                       {"query": "x" * 4097}, {"category": []}, {"unknown": 1}):
+                       {"query": "x" * 4097}, {"category": []}, {"unknown": 1},
+                       {"model_order": True}, {"model_order": True, "category": "source"},
+                       {"model_order": 1, "category": "model"}):
             self.assertEqual(self.rpc("search", params)["error"]["code"], -32602)
         self.assertEqual(self.rpc("get", {})["error"]["code"], -32602)
         self.assertEqual(self.rpc("context", {"path": "root", "limit": 0})["error"]["code"], -32602)
         for params in ({"limit": 0}, {"limit": 201}, {"offset": -1}, {"offset": 1_000_000_001},
-                       {"limit": True}, {"path": "."}, {"query": "ds4"}, {"scan": True}):
+                       {"limit": True}, {"path": "."}, {"query": "ds4"}, {"scan": True},
+                       {"grouped": 1}, {"grouped": "false"}):
             with self.subTest(params=params):
                 self.assertEqual(self.rpc("engines", params)["error"]["code"], -32602)
 

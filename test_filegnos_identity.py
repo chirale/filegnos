@@ -1,5 +1,6 @@
 """Model names, store provenance and incomplete downloads are independent evidence."""
 
+import hashlib
 import json
 from pathlib import Path
 import struct
@@ -54,6 +55,122 @@ class ModelIdentityTests(unittest.TestCase):
 
     def identity(self, path):
         return self.index.get(path)["model_identity"]
+
+    def test_order_by_display_name_digest_and_path_precedes_paging(self):
+        copies = {"b.gguf": gguf(name="Atlas", file_type=15), "z.gguf": gguf(name="Atlas", file_type=15),
+                  "q.gguf": gguf(name="atlas", file_type=10)}
+        for name, data in copies.items():
+            self.write(name, data)
+        self.write("last.gguf", gguf(name="Alpha"))
+        self.write("first.gguf", gguf(name="zulu") + b"\0" * 1024)
+        self.write("other/model.onnx", b"x")
+        self.write("next.onnx", b"xx")
+        self.index.scan(self.root)
+        self.index.enrich()
+        self.index.verify_models(hash_all=True)
+        expected = ["last.gguf", *sorted(copies, key=lambda n: (hashlib.sha256(copies[n]).digest(), n)),
+                    "first.gguf"]
+        with patch("os.lstat", side_effect=AssertionError("query read filesystem")):
+            page = self.index.search(category="model", model_order=True, limit=2, offset=1,
+                                     summary=True, dependency=False)
+            self.assertEqual(page["summary"]["matches"], 5)
+            self.assertEqual([r["name"] for r in page["nodes"]], expected[1:3])
+            rows = self.index.search(category="model", model_order=True)
+            self.assertEqual([r["name"] for r in rows], expected)
+            self.assertEqual(self.index.search(category="model")[0]["name"], "first.gguf")
+            rows = self.index.search(category="model_candidate", model_order=True)
+            self.assertEqual([r["name"] for r in rows], ["next.onnx", "model.onnx"])
+        with self.assertRaises(ValueError):
+            self.index.search(model_order=True)
+
+    def test_candidate_names_are_explicit_hints_before_and_after_enrichment(self):
+        names = ("sample.onnx", "sample.pt", "sample.pth", "sample.ckpt",
+                 "sample.safetensors", "sample.gguf")
+        for name in names:
+            self.write(name, b"")
+        self.index.scan(self.root)
+        for phase in ("pending", "processed"):
+            if phase == "processed":
+                self.index.enrich()
+            with self.subTest(phase=phase), patch("os.lstat", side_effect=AssertionError("query read filesystem")):
+                nodes = self.index.search(category="model_candidate")
+                self.assertEqual({n["name"] for n in nodes}, set(names))
+                for node in nodes:
+                    identity = node["model_identity"]
+                    self.assertEqual(identity, self.identity(node["path"]))
+                    self.assertEqual(identity["model_name"], "sample")
+                    self.assertEqual(identity["evidence"], ["filename:stem"])
+                    self.assertEqual(identity["role"], "unknown")
+
+    def test_snapshot_hint_yields_to_declared_safetensors_identity(self):
+        properties = {"modelspec.title": "Test Model", "modelspec.architecture": "vision",
+                      "other": "private"}
+        data = string(json.dumps({"__metadata__": properties}).encode())
+        model = self.write("models--team--example/snapshots/rev/model.safetensors", data)
+        unrelated = self.write("models--team--example/download/model.pt", b"")
+        self.index.scan(self.root)
+        candidate = self.identity(model)
+        self.assertEqual(candidate["model_name"], "team/example")
+        self.assertIn("path:huggingface_snapshot", candidate["evidence"])
+        self.assertEqual(self.identity(unrelated)["model_name"], "model")
+        self.index.enrich()
+        result = self.identity(model)
+        self.assertEqual((result["model_name"], result["architecture"]), ("Test Model", "vision"))
+        self.assertEqual(result["evidence"], ["header:safetensors"])
+        self.assertNotIn("private", str(self.index.get(model)))
+
+    def test_mlx_claim_requires_current_explicit_local_evidence(self):
+        def tensor(**properties):
+            return string(json.dumps({"__metadata__": properties,
+                                      "w": {"dtype": "U8", "shape": [1], "data_offsets": [0, 1]}}).encode()) + b"x"
+
+        model = self.write("bundle/part.safetensors", tensor())
+        config = self.write("bundle/config.json", b'{"framework":"mlx"}')
+        other = self.write("bundle/other.safetensors", tensor(format="pt"))
+        nested = self.write("bundle/sub/model.safetensors", tensor())
+        direct = self.write("example/model.safetensors", tensor(format="mlx"))
+        generic = self.write("mlx/weights.safetensors", tensor())
+        self.write("mlx/config.json", b'{"model_type":"demo","quantization":{"bits":4}}')
+        self.index.scan(self.root)
+        self.index.enrich()
+        config.unlink()
+        with patch("os.lstat", side_effect=AssertionError("query read filesystem")):
+            identity = self.identity(model)
+            self.assertEqual(identity["framework_claim"], "mlx")
+            self.assertIn("config:framework_claim:mlx", identity["evidence"])
+            self.assertEqual(self.index.search(str(model))[0]["model_identity"], identity)
+            self.assertEqual(self.identity(direct)["framework_claim"], "mlx")
+            self.assertIn("header:framework_claim:mlx", self.identity(direct)["evidence"])
+            for path in (other, nested, generic):
+                self.assertNotIn("framework_claim", self.identity(path))
+        self.index.scan(self.root, paths=[config])
+        self.assertNotIn("framework_claim", self.identity(model))
+        self.write("bundle/config.json", b'{"format":"MLX"}')
+        self.index.scan(self.root, paths=[config])
+        self.assertNotIn("framework_claim", self.identity(model))
+        self.index.enrich()
+        self.assertEqual(self.identity(model)["framework_claim"], "mlx")
+
+    def test_verify_recovers_mlx_from_old_safetensors_headers_only_when_declared(self):
+        def tensor(fmt):
+            return string(json.dumps({"__metadata__": {"format": fmt},
+                                      "w": {"dtype": "U8", "shape": [1], "data_offsets": [0, 1]}}).encode()) + b"x"
+
+        model = self.write("bundle/model.safetensors", tensor("mlx"))
+        other = self.write("other/model.safetensors", tensor("pt"))
+        self.index.scan(self.root)
+        self.index.enrich()
+        # Older checkpoints saved the tensor descriptors but omitted the framework.
+        with self.index.db:
+            self.index.db.execute("""UPDATE nodes SET details=json_remove(details, '$.metadata.framework_claim')
+                                    WHERE category='model'""")
+        self.assertNotIn("framework_claim", self.identity(model))
+        self.index.verify_models()
+        self.assertEqual(self.identity(model)["framework_claim"], "mlx")
+        layout = self.index.get(other)["details"]["metadata"]["layout"]
+        self.assertNotIn("framework_claim", layout)
+        self.assertNotIn("other_framework_declared", layout)
+        self.assertNotIn("framework_claim", self.identity(other))
 
     def test_exact_store_links_and_role_specific_config_are_checkpoint_only(self):
         model = self.blob("a", gguf())

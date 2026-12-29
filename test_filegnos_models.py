@@ -69,6 +69,32 @@ class ModelReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.index.models(self.root / "missing")
 
+    def test_hash_all_includes_singletons_and_reuses_saved_evidence(self):
+        path = self.write("one/model.safetensors", weights())
+        self.write("two/model.safetensors", weights(title="Another"))
+        self.scan()
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(main(["--db", self.index.path, "models", str(path), "--hash-all"]), 0)
+        report = json.loads(output.getvalue())
+        self.assertEqual(report["verification"]["hashed_files"], 1)
+        self.assertEqual(report["files"][0]["comparison"]["sha256"], hashlib.sha256(weights()).hexdigest())
+        result = self.index.verify_models(hash_all=True)
+        self.assertEqual(result["verification"]["hashes_reused"], 1)
+        self.assertEqual(result["verification"]["hashed_files"], 1)
+
+    def test_new_framework_metadata_keeps_existing_digests(self):
+        data = safetensors({"__metadata__": {"format": "mlx"},
+                            "x": {"dtype": "U8", "shape": [2], "data_offsets": [0, 2]}}) + b"ab"
+        self.write("weights.safetensors", data)
+        self.scan()
+        with patch("filegnos.tensor_layout.declares_mlx", return_value=False):
+            previous = self.index.verify_models(hash_all=True)["files"][0]
+        self.assertNotIn("framework_claim", previous["layout"])
+        with patch.object(models, "_hash_stream", side_effect=AssertionError):
+            refreshed = self.index.verify_models(hash_all=True)["files"][0]
+        self.assertEqual(refreshed["layout"]["framework_claim"], "mlx")
+        self.assertEqual(previous["comparison"], refreshed["comparison"])
+
     def test_gguf_padding_and_truncated_files(self):
         header = gguf([descriptor("x", (1,)), descriptor("y", (1,), offset=32)])
         data = header + b"abcd" + bytes(28) + b"efgh"

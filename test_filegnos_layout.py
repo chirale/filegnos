@@ -45,8 +45,8 @@ class LayoutTests(unittest.TestCase):
         fields = [
             string(b"tokenizer.ggml.scores") + struct.pack("<IIQ", 9, 6, 100001) + bytes(400004),
             string(b"general.file_type") + struct.pack("<II", 4, 15),
-            string(b"general.architecture") + struct.pack("<I", 8) + string(b"qwen35"),
-            string(b"general.name") + struct.pack("<I", 8) + string(b"Qwen"),
+            string(b"general.architecture") + struct.pack("<I", 8) + string(b"example"),
+            string(b"general.name") + struct.pack("<I", 8) + string(b"Atlas"),
         ]
         header = gguf([descriptor("b", (256, 2), 12, 64), descriptor("a", (1,))], fields, 64)
         base = len(header)
@@ -54,8 +54,8 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(meta["data_offset"], base)
         self.assertEqual(meta["quantization_code"], 15)
         self.assertEqual(meta["quantization"], "Q4_K_M")
-        self.assertEqual(meta["architecture"], "qwen35")
-        self.assertEqual(meta["model_name"], "Qwen")
+        self.assertEqual(meta["architecture"], "example")
+        self.assertEqual(meta["model_name"], "Atlas")
         self.assertEqual(tensors, [("a", "ggml:0", (1,), base, 4),
                                    ("b", "ggml:12", (256, 2), base + 64, 288)])
         self.assertEqual(quantization_name(26), "IQ3_S")

@@ -1,23 +1,96 @@
 """Inference components linked by checkpoint evidence, without loading a runtime."""
 
 import json
+import os
 from pathlib import Path
 import re
 
-from .engine_catalog import FILENAMES, identify, is_engine, names_for
+from .engine_catalog import FILENAMES, identify, is_engine, names_for, package_engine
 from .semantic import classify_program, quick_classify
 from .tensor_layout import quantization_name
 
 
 _NAME_PARAMS = ",".join("?" for _ in FILENAMES)
+_COMMANDS = f"""FROM nodes WHERE kind='file'
+    AND category IN ('inference_engine_candidate','program','program_candidate')
+    AND lower(name) IN ({_NAME_PARAMS})"""
 _LIBRARY = re.compile(r"\.(?:so(?:\.\d+)*|dylib|dll|a|lib)$")
 _LLAMA_LIBRARY = re.compile(r"^(?:lib)?(?:ggml|llama)(?:[._-])")
 _MAX_REFS = 8
 _LAYER_ROLES = {"model": "weights", "projector": "projector", "adapter": "adapter"}
 
 
+def _package_paths(db, path, engine):
+    """Only immediate package layouts, never a search up to an enclosing checkout."""
+    directory = path.parent
+    prefix = directory.parent if directory.name.lower() in {"bin", "scripts"} else directory
+    yield prefix / "package.json"
+    yield prefix / "pyproject.toml"
+    if prefix == directory or engine not in {"unsloth", "vllm", "mlx_lm", "omlx"}:
+        return
+    # A Python console script sits next to lib/pythonX.Y/site-packages
+    # or, on Windows, Scripts and Lib/site-packages share a prefix.
+    lib = prefix / "lib"
+    bases = [lib]
+    bases.extend(Path(row[0]) for row in db.execute("""
+        SELECT path FROM nodes WHERE parent=? AND kind='directory'
+        AND name GLOB 'python[0-9]*'""", (str(lib),)))
+    for base in bases:
+        for (folder,) in db.execute("""
+                SELECT path FROM nodes WHERE parent=? AND kind='directory'
+                AND lower(name) GLOB ?""", (str(base / "site-packages"), engine + "-*.dist-info")):
+            yield Path(folder) / os.path.normcase("METADATA")
+
+
+def _publication(db, path, root, engine, evidence):
+    """Use a single matching package for the producer and version."""
+    matches = []
+    for candidate in _package_paths(db, path, engine):
+        source = db.execute("""
+            SELECT json_extract(details,'$.metadata') FROM nodes
+            WHERE path=? AND root=? AND kind='file' AND semantic_status='ready'
+            """, (str(candidate), root)).fetchone()
+        if source and source[0]:
+            metadata = json.loads(source[0])
+            if package_engine(metadata.get("project_name")) == engine:
+                matches.append((candidate, metadata))
+    if len(matches) != 1:
+        return {}
+    source, metadata = matches[0]
+    fields = {k: metadata[k] for k in ("producer", "version") if metadata.get(k)}
+    if fields:
+        evidence.append("package:" + source.name)
+        fields["metadata_path"] = str(source)
+    return fields
+
+
+def prioritize_metadata(db, root=None):
+    """Queue matching package records below explicit user interest, without reading files."""
+    for path, owner in db.execute("SELECT path, root " + _COMMANDS, FILENAMES):
+        if root is not None and owner != root:
+            continue
+        engine, _ = identify(path)
+        for package in _package_paths(db, Path(path), engine):
+            if root is None:
+                # Upgrade only the old package observations for these commands.
+                # A global extractor bump would discard unrelated saved analysis.
+                old = db.execute("""SELECT details FROM nodes WHERE path=? AND root=?
+                    AND kind='file' AND semantic_status='ready'""", (str(package), owner)).fetchone()
+                if old:
+                    metadata = json.loads(old[0]).get("metadata", {})
+                    if (package.name.lower() == "metadata"
+                            or package_engine(metadata.get("project_name")) == engine):
+                        db.execute("UPDATE nodes SET semantic_status='pending' WHERE path=?", (str(package),))
+            db.execute("""UPDATE nodes SET interest_ns=1
+                WHERE path=? AND root=? AND kind='file' AND semantic_status='pending'
+                AND interest_ns=0""", (str(package), owner))
+
+
 def refresh_catalog(db):
-    """Update old filename rules from saved evidence without invalidating extractions."""
+    """Refresh old filename rules and schedule the package metadata upgrade once."""
+    if not db.execute("SELECT 1 FROM settings WHERE key='engine_package_priority'").fetchone():
+        prioritize_metadata(db)
+        db.execute("INSERT OR IGNORE INTO settings VALUES('engine_package_priority','1')")
     version = db.execute("SELECT value FROM settings WHERE key='engine_catalog_version'").fetchone()
     if version and version[0] == "2":
         return
@@ -49,15 +122,30 @@ def refresh_catalog(db):
                     json.dumps(effective["evidence"]), path))
 
 
-def commands(db, limit, offset):
+def _command_order():
+    """Keep clients from crowding runtimes out of the first page."""
+    groups = {}
+    for name in FILENAMES:
+        engine, role = identify(name)
+        groups[name] = (role in {"client", "agent"}, engine, role)
+    ranks = {group: rank for rank, group in enumerate(sorted(set(groups.values())))}
+    cases = " ".join(f"WHEN ? THEN {ranks[group]}" for group in groups.values())
+    return f"CASE lower(name) {cases} END, path"
+
+
+_GROUP_ORDER = _command_order()
+
+
+def commands(db, limit, offset, *, grouped=False):
     """Filter before paging, including generic program rows from older checkpoints."""
+    if type(grouped) is not bool:
+        raise ValueError("grouped must be a boolean")
+    order, params = (_GROUP_ORDER, FILENAMES) if grouped else ("path", ())
     rows = db.execute(f"""
         SELECT path, root, kind, dev, ino, mode, size, mtime_ns, ctime_ns, evidence
-        FROM nodes WHERE kind='file'
-          AND category IN ('inference_engine_candidate','program','program_candidate')
-          AND lower(name) IN ({_NAME_PARAMS})
-        ORDER BY path LIMIT ? OFFSET ?
-        """, (*FILENAMES, limit, offset))
+        {_COMMANDS}
+        ORDER BY {order} LIMIT ? OFFSET ?
+        """, (*FILENAMES, *params, limit, offset))
     result = []
     for row in rows:
         engine, role = identify(row["path"])
@@ -66,8 +154,9 @@ def commands(db, limit, offset):
             evidence.append("filename:known_command_name")
         if role == "gui":
             evidence.append("path:app_bundle_launcher")
+        publication = _publication(db, Path(row["path"]), row["root"], engine, evidence)
         result.append(dict(row, engine=engine, role=role, evidence=evidence,
-                           runtime_compatibility="unknown"))
+                           runtime_compatibility="unknown", **publication))
     return result
 
 
@@ -156,6 +245,15 @@ def _origin(path):
     return "local"
 
 
+def _snapshot_repository(path):
+    # A snapshot contains a revision directory before the model file.
+    for folder in path.parents[1:]:
+        if folder.name == "snapshots":
+            match = re.fullmatch(r"models--([\w.-]+)--([\w.-]+)", folder.parent.name)
+            return "/".join(match.groups()) if match else None
+    return None
+
+
 def _snapshot_name(db, node):
     """Resolve current Hugging Face snapshot links, never a saved, possibly removed alias."""
     links = db.execute("""
@@ -165,15 +263,7 @@ def _snapshot_name(db, node):
         """, (node["path"], node["root"], _MAX_REFS + 1)).fetchall()
     if len(links) > _MAX_REFS:
         return None
-    names = set()
-    for (alias,) in links:
-        for folder in Path(alias).parents:
-            if folder.name == "snapshots":
-                match = re.fullmatch(r"models--([\w.-]+)--([\w.-]+)", folder.parent.name)
-                if match:
-                    names.add("/".join(match.groups()))
-                break
-    return _one(names)
+    return _one(_snapshot_repository(Path(alias)) for (alias,) in links)
 
 
 def model_identity(db, node):
@@ -185,7 +275,9 @@ def model_identity(db, node):
         metadata, engine = {}, {}
     layout = metadata.get("layout", {})
     header = {**metadata, **layout}
-    evidence = ["header:" + node["format"]] if metadata else []
+    # A candidate may have only a MIME hint or ONNX test-directory flag.
+    # Neither is evidence that a model header was parsed.
+    evidence = ["header:" + node["format"]] if metadata.get("parser") in {"gguf", "safetensors"} else []
     evidence.extend(hint for hint in node.get("evidence", []) if metadata and
                     hint in {"header:tensor_data_past_eof", "filename:partial_download"})
     refs = [ref for ref in engine.get("manifest_references", []) if ref["role"] in _LAYER_ROLES]
@@ -214,7 +306,11 @@ def model_identity(db, node):
         model_name = _snapshot_name(db, node)
         if model_name:
             evidence.append("alias:huggingface_snapshot")
-    if not model_name and path.suffix.lower() in {".gguf", ".safetensors"}:
+    if not model_name and not metadata.get("safetensors_alias"):
+        model_name = _snapshot_repository(path)
+        if model_name:
+            evidence.append("path:huggingface_snapshot")
+    if not model_name and path.suffix.lower() in {".gguf", ".safetensors", ".onnx", ".pt", ".pth", ".ckpt"}:
         model_name = path.stem
         evidence.append("filename:stem")
     variant = header.get("finetune") or header.get("size_label") or config.get("size_label")
@@ -226,10 +322,26 @@ def model_identity(db, node):
     if layout.get("layout_status") == "incomplete":
         status = "incomplete"
         evidence.append("layout:incomplete")
-    return dict(model_name=model_name, architecture=header.get("architecture") or config.get("architecture"),
-                variant=variant, quantization=quantization, quantization_code=code, source=source, role=role,
-                tags=tags, tags_truncated=engine.get("references_truncated", False),
-                download_status=status, evidence=evidence)
+    display_name = model_name or ", ".join(tags) or "—"
+    if "filename:stem" in evidence and path.stem.lower() in {"model", "weights", "checkpoint", "pytorch_model"}:
+        display_name = str(Path(path.parent.name) / path.name)
+    identity = dict(model_name=model_name, display_name=display_name,
+                    architecture=header.get("architecture") or config.get("architecture"),
+                    variant=variant, quantization=quantization, quantization_code=code, source=source, role=role,
+                    tags=tags, tags_truncated=engine.get("references_truncated", False),
+                    download_status=status, evidence=evidence)
+    if header.get("framework_claim") == "mlx":
+        identity["framework_claim"] = "mlx"
+        evidence.append("header:framework_claim:mlx")
+    elif (node["category"] == "model" and metadata.get("parser") in {"safetensors", "gguf"}
+          and not metadata.get("other_framework_declared") and db.execute("""
+              SELECT 1 FROM nodes WHERE path=? AND root=? AND kind='file' AND semantic_status='ready'
+                  AND json_extract(details,'$.metadata.parser')='json'
+                  AND json_extract(details,'$.metadata.framework_claim')='mlx'
+              """, (str(path.with_name("config.json")), node["root"])).fetchone()):
+        identity["framework_claim"] = "mlx"
+        evidence.append("config:framework_claim:mlx")
+    return identity
 
 
 def _library(db, node, path):
@@ -293,8 +405,10 @@ def context(db, node):
             if prefix.name.lower() == "bin" and str(prefix) != node["root"]:
                 prefix = prefix.parent
             name_hint = "filename:known_engine_name" if is_engine(path) else "filename:known_command_name"
-            return _component(engine, "executable", [name_hint, "path:executable_directory"],
-                              prefix, [str(path)], command_role=role)
+            evidence = [name_hint, "path:executable_directory"]
+            publication = _publication(db, path, node["root"], engine, evidence)
+            return _component(engine, "executable", evidence,
+                              prefix, [str(path)], command_role=role, **publication)
     if node["details"].get("metadata", {}).get("role") == "weights_candidate":
         return _component(None, "weights_candidate", ["header:tensors"])
     return None

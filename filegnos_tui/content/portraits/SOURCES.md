@@ -2,9 +2,9 @@
 
 Source files acquired on 2026-12-29. The seven `-original` files retain the formats, resolution and embedded metadata supplied by their sources; only their filenames have changed. This suffix denotes the downloaded source version, which may already contain the edits described below. Statements about no further changes in the source records refer only to these originals, not to the separate Filegnos PNG adaptations.
 
-The originals are archived outside the checkout in `~/Documents/filegnos-original` and are not bundled with Filegnos. Their SHA-256 values were verified before and after the move. The filenames listed below identify those archived originals; only six adapted PNGs are packaged for the TUI. The Turing source and adaptation are excluded pending rights clarification.
+The filenames below identify the separately archived originals. Their SHA-256 values were verified before and after archiving. Filegnos packages six adapted PNGs for the TUI. The Turing source and adaptation are excluded pending rights clarification.
 
-The machine-readable [portrait source registry](../portrait-sources.json) records the source titles, author credits, notices, exact license versions, links, original dimensions and SHA-256 identifiers. Its provenance follows the supplied `immagini-pubbliche-filegnos.md` record and the linked source declarations; it is not an independent rights-chain determination.
+The machine-readable [portrait source registry](../portrait-sources.json) records the source titles, author credits, notices, exact license versions, links, original dimensions and SHA-256 identifiers. It preserves the supplied credits and linked source declarations without independently verifying the chain of rights.
 
 The photographs have their own copyright status and licenses; the project's Apache-2.0 license does not replace them. The CC BY photographs permit commercial use and adaptation, with attribution and the other terms of the linked licenses. They contain no NonCommercial, ShareAlike or NoDerivatives clause. Preserve the supplied copyright and license notices and describe any further changes when redistributing adaptations. This record does not provide a model release or clear personality/privacy rights.
 
@@ -20,7 +20,7 @@ Existing Commons edits: cropped by PascalHD; subsequently rotated and recropped 
 
 **Alan Turing (1951)**, 29 March 1951. Credited to the Elliott & Fry studio. [Commons file and public-domain rationale](https://commons.wikimedia.org/wiki/File:Alan_Turing_(1951).jpg) · [Computer History Museum source](https://www.computerhistory.org/timeline/1949/).
 
-Commons marks this photograph as public domain, but the [National Portrait Gallery](https://www.npg.org.uk/collections/search/use-this-image/?mkey=mw165875) asserts rights for the portrait and offers a free CC BY-NC-ND license. That claim does not automatically invalidate Commons or impose the museum's download terms on the acquired scan. The conflict is unresolved, so this source is not approved for distribution in Filegnos. Its adaptation and historical provenance are archived outside the checkout in `~/Documents/filegnos-original/review-pending`; `turing.png` is explicitly excluded from packaging. Turing's biography uses its existing text illustration.
+Commons marks this photograph as public domain, but the [National Portrait Gallery](https://www.npg.org.uk/collections/search/use-this-image/?mkey=mw165875) asserts rights for the portrait and offers a free CC BY-NC-ND license. That claim does not automatically invalidate Commons or impose the museum's download terms on the acquired scan. The conflict is unresolved, so this source is not approved for distribution in Filegnos. Its adaptation and historical provenance remain archived separately pending review. The package excludes `turing.png`. Turing's biography uses its existing text illustration.
 
 ## mccarthy-original.jpg
 

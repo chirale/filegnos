@@ -24,10 +24,28 @@ class Article:
     portrait_image: str = ""
     portrait_caption: str = ""
     portrait_copyright: str = ""
+    producer: str = ""
 
     @property
     def search_text(self) -> str:
-        return f"{self.title} {self.section} {self.summary} {self.body}".casefold()
+        return f"{self.title} {self.section} {self.summary} {self.producer} {self.body}".casefold()
+
+
+def engine_article_id(engine: str) -> str:
+    """Translate a command family into its exact bundled dossier ID."""
+    slug = engine.strip().casefold().replace("_", "-").replace(".", "-") if isinstance(engine, str) else ""
+    return "engines/" + slug if slug else ""
+
+
+def producer_for(row: dict, article_by_id: dict[str, Article]) -> tuple[str, str]:
+    """Distinguish indexed package credits from the Library's project attribution."""
+    producer = row.get("producer")
+    if isinstance(producer, str) and producer.strip().casefold() not in {"", "unknown", "—"}:
+        return producer.strip(), "Metadata"
+    article = article_by_id.get(engine_article_id(row.get("engine", "")))
+    if article and article.producer:
+        return article.producer, "Library"
+    return "—", "—"
 
 
 _MAX_DOCUMENT_BYTES = 2 * 1024 * 1024
@@ -183,7 +201,8 @@ def _external_documents(directory: Path) -> list[Article]:
         if len(raw) > _MAX_DOCUMENT_BYTES:
             continue
         name = path.relative_to(root).as_posix()
-        documents.append(_document(name, raw.decode("utf-8-sig", errors="replace"), str(resolved)))
+        documents.append(_document(name, raw.decode("utf-8-sig", errors="replace"),
+                                   "Project documentation · " + name))
     return documents
 
 
@@ -211,7 +230,7 @@ def load_articles(docs_dir: Path | str | None = None) -> list[Article]:
         portrait, portrait_image, portrait_caption, copyright_note = _portrait_metadata(content, item, sources)
         articles.append(Article(
             id=item["id"], title=item["title"], section=item["section"],
-            summary=item["summary"],
+            summary=item["summary"], producer=item.get("producer", ""),
             body=content.joinpath(item["file"]).read_text(encoding="utf-8"),
             portrait=portrait, related=tuple(item.get("related", ())),
             source=item.get("source", "Bundled Filegnos Gazette"),

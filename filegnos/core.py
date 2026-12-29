@@ -11,7 +11,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
-from . import ai, code_context, engines, usage
+from . import ai, code_context, engines, source_groups, usage
 from .paths import canonical, resolve_exclusions, within
 from .semantic import MAX_PARSE_BYTES, VERSION, enrich_file, quick_classify
 from .state import prepare_database, state_directory, validate_database
@@ -371,6 +371,7 @@ class Index:
                         raise PermissionError(f"Cannot attach previously indexed subtree: {path}")
                     self._remove_tree(path)  # No longer present, or explicitly excluded.
             ai.refresh_aliases(self.db, root)
+            engines.prioritize_metadata(self.db, root)
             if requested:
                 self._totals(root, visited)
             else:
@@ -490,21 +491,21 @@ class Index:
         if type(limit) is not int or not 1 <= limit <= 1000 or type(offset) is not int or offset < 0:
             raise ValueError("limit must be 1..1000 and offset nonnegative")
 
-    def engines(self, limit=100, offset=0):
+    def engines(self, limit=100, offset=0, *, grouped=False):
         """List indexed inference commands and related tools without querying the host."""
         self._page(limit, offset)
         with self._snapshot():
-            return engines.commands(self.db, limit, offset)
+            return engines.commands(self.db, limit, offset, grouped=grouped)
 
     def models(self, path=None):
         """Return model identity and saved comparisons without opening any weights."""
         from .models import report
         return report(self, path)
 
-    def verify_models(self, path=None, *, compare=False):
-        """Check model layouts and storage, optionally comparing candidate files."""
+    def verify_models(self, path=None, *, compare=False, hash_all=False):
+        """Check model layouts and storage, optionally hashing potential duplicates or all models."""
         from .models import verify
-        return verify(self, path, compare)
+        return verify(self, path, compare, hash_all=hash_all)
 
     def status(self):
         with self._snapshot():
@@ -570,16 +571,22 @@ class Index:
 
     def search(self, query="", category=None, limit=100, offset=0, *,
                language=None, repository=None, manifest=None, venv=None,
-               cache=None, dependency=None, summary=False):
+               cache=None, dependency=None, summary=False, model_order=False):
         self._page(limit, offset)
         if not isinstance(query, str) or len(query) > 4096:
             raise ValueError("query must be a string of at most 4096 characters")
         with self._snapshot():
             return code_context.search(
-                self, query, category, limit, offset, language, summary,
+                self, query, category, limit, offset, language, summary, model_order,
                 repository=canonical(repository) if repository is not None else None,
                 manifest=canonical(manifest) if manifest is not None else None,
                 venv=venv, cache=cache, dependency=dependency)
+
+    def source_groups(self, limit=100, offset=0, *, kind=None, group=None):
+        """Page source owners or the files belonging to one returned group."""
+        self._page(limit, offset)
+        with self._snapshot():
+            return source_groups.browse(self.db, limit, offset, kind, group)
 
     def relations(self, path, limit=100, offset=0):
         self._page(limit, offset)

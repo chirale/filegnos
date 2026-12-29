@@ -2,7 +2,7 @@
 ## Serving from the menu bar
 **Project author: Jun Kim (jundot), with contributors.**
 
-oMLX is an MLX-based inference server for Apple silicon. The project includes continuous batching, cache management, and a macOS menu-bar interface.
+oMLX is an inference server built on [MLX](../concepts/mlx) for Apple silicon. The project includes continuous batching, cache management, and a macOS menu-bar interface.
 
 **Filegnos recognizes:** `omlx` and `omlx-cli`. An `omlx` executable inside a macOS application bundle can carry a GUI role instead of a server role.
 

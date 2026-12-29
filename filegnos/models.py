@@ -119,7 +119,7 @@ def _compare(item):
     return row["size"]
 
 
-def _prepare(rows, stats, compare):
+def _prepare(rows, stats, compare, hash_all):
     observations = {}
     observed_ns = time.time_ns()
     sizes, schemas = Counter(), Counter()
@@ -135,19 +135,24 @@ def _prepare(rows, stats, compare):
         layout = evidence["layout"]
         stats["header_bytes"] += layout["header_bytes"]
         saved = json.loads(row["details"]).get("metadata", {})
-        if saved.get("comparison") and saved.get("layout") == layout:
+        # A newly reported framework declaration does not change any tensor
+        # ranges. Preserve existing file and tensor digests across that upgrade.
+        previous = saved.get("layout", {})
+        if "framework_claim" in layout and "framework_claim" not in previous:
+            previous = dict(previous, framework_claim=layout["framework_claim"])
+        if saved.get("comparison") and previous == layout:
             evidence["comparison"] = saved["comparison"]
         observations[key] = (row, evidence)
         sizes[row["size"]] += 1
         schemas[layout.get("schema_sha256")] += 1
-    if compare:
+    if compare or hash_all:
         candidates = []
         for item in observations.values():
             if item is None:
                 continue
             row, evidence = item
             schema = evidence["layout"].get("schema_sha256")
-            if sizes[row["size"]] > 1 or (schema and schemas[schema] > 1):
+            if hash_all or sizes[row["size"]] > 1 or (schema and schemas[schema] > 1):
                 if "comparison" in evidence:
                     stats["hashes_reused"] += 1
                 else:
@@ -163,7 +168,7 @@ def _prepare(rows, stats, compare):
     return observations
 
 
-def verify(index, path, compare):
+def verify(index, path, compare, *, hash_all=False):
     if index.read_only:
         raise ValueError("Model verification requires a writable index")
     stats = dict(verified_paths=0, stale=0, concurrent_updates=0, header_bytes=0,
@@ -171,7 +176,7 @@ def verify(index, path, compare):
     with index._snapshot():
         rows = _rows(index, path)
     # Never hold a SQLite transaction open while streaming large weights.
-    observations = _prepare(rows, stats, compare)
+    observations = _prepare(rows, stats, compare, hash_all)
     with index.lock, index.db:
         index.db.execute("BEGIN IMMEDIATE")
         for row in rows:

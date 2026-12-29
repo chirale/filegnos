@@ -70,7 +70,7 @@ horizontally.
 | Enter | Open the selected directory, inspect a file, or read an article |
 | Space | Expand/collapse a tree branch |
 | Enter / Up / Down on a selector | Open its choices; arrows move, Enter confirms, Escape cancels |
-| Backspace | Parent directory in the tree/area view |
+| Backspace | Parent directory in Tree or Areas, previous source group list or previous Library location |
 | Left / Right | Scroll a wide table; select a category inside the area map |
 | Escape | Close help, accounting details or the inspector |
 
@@ -84,22 +84,86 @@ page's limit and retries at the same offset.
 ### Directory, search and evidence
 
 Enter on a directory in the file table changes the current subtree. Enter on
-a file opens the inspector, which has metadata/symbols, relationships and a
-bounded context map. Model identity, quantization, download status and saved
-verification evidence appear when present in the existing `get` response.
-The TUI does not initiate model verification or hashing.
+a file opens the inspector on **Record**, before **Metadata & symbols**.
+Record shows the path, size, category and analysis state. Choose a `↗`
+button in the **Library** column to open the article for that field.
+For models, the release name and the recorded architecture are separate
+clues. For example, `DeepSeek-R1-Distill-Qwen-7B` opens the DeepSeek card,
+while `qwen2` opens **Architecture** on the Qwen card. These links suggest
+further reading. Unknown names and codes keep their values with no family
+link. An Ollama store links to the Ollama dossier.
+
+Use **← Back** or **Backspace** to retrace article links and return to the
+open Record with the same scroll position and focus. Inside the search
+box Backspace edits the query. Choosing another view directly ends that
+visit to the Library.
+
+Source files include language and project context. Engine commands show
+the role, producer credit, version and package path when available.
+
+For a model, check its identity, architecture, variant, quantization, tags
+and download status. **Role** links weight files to **Model weights**.
+The **Tensors** row links the declared count to an explanation of tensor
+shapes, types and storage. **Tensor data** shows the payload size when
+layout verification can measure it.
+
+An explicit MLX declaration adds **MLX** beside the container in Search.
+In Record, **Format** links to the container article and **Framework**
+links to the MLX article. The latter identifies the source of the declaration.
+Runtime compatibility remains untested.
+
+Record explains recognized terms in the variant and
+model name. For example, `27B` means about 27 billion parameters and
+`Q4_K_M` identifies a mostly 4-bit quantization preset. Terms in a filename
+are clues. Open **Metadata & symbols** for the saved evidence, or use the
+other tabs to inspect relationships and a bounded context map.
 
 Search exposes the API's category, language, exact repository and manifest
 filters and its three-state virtual environment, cache and dependency filters.
-The Models, Model candidates and Source code buttons select existing categories.
-Results and AST counts come from the server. An empty result means no matches
-in the saved observations; inspect freshness and coverage in F7.
+Search and Engines keep logical file size visible on the left while you scroll.
+The line below each table gives the selected path. Enter opens its evidence.
 
-An engine row opens its evidence with Enter. **Read engine dossier** opens
-the corresponding encyclopedia card. The `engines` capability is negotiated;
-older servers receive an explanatory message and can still be searched with
-`inference_engine_candidate`. Candidates include related clients and helpers.
-Compatibility remains unknown, just as reported by API v1.
+**Models** lists recognized containers. **Model candidates** lists possible
+models, including files awaiting analysis. **Name from** distinguishes saved
+metadata and Hugging Face aliases from clues such as a filename or snapshot
+path. For a generic name like `model.onnx`, the label includes the parent
+folder. When the server advertises `model_order`, it orders both views by
+model name, whole-file SHA-256 and path across all pages.
+
+In **Models**, the **Hash** column shows the first 12 hexadecimal digits of
+a saved whole-file SHA-256. Open **Record** to compare the full 64 digits.
+A dash means there is no current digest. **Model candidates** hides the
+column on pages without digests. The TUI never reads the weights or starts
+a hash calculation. To fill missing values, run
+`python -m filegnos models /path/to/models --hash-all` for all recognized
+models in that directory, then refresh with F9. Use `--compare` to limit
+hashing to potential duplicates. Each uncached digest requires a full file
+read. See [Verify and compare models](guide.md#verify-and-compare-models).
+
+**Source code** opens a list of groups across all roots. Each row shows
+the Git repository, application, file count and total logical size. An
+application is a project with an indexed manifest. Its name comes from
+the parsed manifest when available, otherwise from its directory. A Git
+repository can contain several applications or have no manifest at all.
+The overview counts each source path once.
+
+Use the selector to see just Git projects, applications outside Git,
+dependencies, virtual environments, caches or other files. Dependencies such
+as `node_modules` stay separate even when they contain their own manifests.
+**Enter** lists the group's files by size. **Backspace** or **↑ Groups**
+returns to the previous page and selection. **Find** applies the search
+fields to individual files across all roots. Older servers without
+`source_groups` open the individual source results directly. An empty result
+means no matches in the saved observations. Check freshness and coverage in F7.
+
+In **Engines**, Enter opens the selected command's record. **Read engine
+dossier** opens its Library article. **Producer** uses indexed package
+metadata first. A leading `*` marks a name taken from the Library when the
+package does not identify a producer. **Version** comes from package metadata.
+A dash marks an unavailable value. When the server supports grouping,
+runtime families appear before clients and agents. Runtime compatibility
+remains unverified. On servers without the `engines` method, search for
+`inference_engine_candidate` to find runtime candidates.
 
 ### Disk accounting
 
@@ -127,7 +191,9 @@ or project credits, descriptions, source links and cross-references. The
 People section includes Geoffrey Hinton, Alan Turing, John McCarthy, Yann
 LeCun, Yoshua Bengio, Fei-Fei Li, Georgi Gerganov and Salvatore Sanfilippo.
 Concept cards explain transformers, attention, inference, training,
-quantization, KV caches, embeddings, backpropagation, GGUF and safetensors.
+fine-tuning, parameter counts, mixture of experts, quantization,
+quantization-aware training, KV caches, embeddings, backpropagation,
+GGUF and safetensors.
 The encyclopedia initially opens the project's README, when available. Moving
 between views or clearing a filter preserves a later reading selection.
 
@@ -155,10 +221,9 @@ Georgi Gerganov and the llama.cpp dossier have no portrait, including in Unicode
 mode. Alan Turing uses a text illustration; his photographic adaptation is
 excluded pending rights clarification. Other engine and concept cards retain
 their text illustrations.
-The [adaptation prompts and rights records](portrait-artwork.md) are included
-with the package; the original photographs are archived separately in
-`~/Documents/filegnos-original`. Image licenses remain separate from the software
-license, and the adaptations do not imply endorsement.
+The package includes the [adaptation prompts and rights records](portrait-artwork.md).
+The original photographs are archived separately. Image licenses remain
+separate from the software license, and the adaptations do not imply endorsement.
 
 #### Portrait rendering
 

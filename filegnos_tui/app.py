@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
+from dataclasses import dataclass
 import posixpath
 from urllib.parse import unquote
 
@@ -18,10 +20,16 @@ from textual.widgets import (Button, ContentSwitcher, DataTable, Footer, Input,
                              Markdown, Select, Static, TabbedContent, TabPane, Tree)
 
 from filegnos_client import Client, ClientError, RemoteError
-from .library import load_articles
-from .presentation import accounting_note, clean, dump, size
+from .library import engine_article_id, load_articles
+from .presentation import (accounting_note, clean, dump, engine_table, folder, model_label,
+                           search_table, size, source_files, source_kind, source_table)
 from .portraits import Portrait, PortraitBackend
+from .records import record_fields
 from .treemap import DiskMap
+
+
+COLUMN_LIMITS = {"Model": 31, "Name": 32, "File": 24, "Git repository": 18, "Application": 18,
+                 "Type": 25, "Variant": 20, "Producer": 22, "Version": 15, "Quant.": 12}
 
 
 HELP = """# The Filegnos terminal atlas
@@ -45,8 +53,21 @@ large results. Category selection opens a search across **all indexed roots**;
 the search API has no subtree filter. Search supports the existing language,
 repository, manifest, virtual environment, cache and dependency filters.
 
-The inspector displays metadata, model identity, symbols, relationships and
-a bounded context map. Nothing here opens indexed file contents, launches an
+**Source code** groups files by Git repository and application. Use the
+group selector to isolate dependencies, virtual environments or caches.
+**Enter** lists the files in a group. **Backspace** returns to the groups.
+**Find** searches individual files using the fields above the table.
+
+**Models** shows recognized containers. **Model candidates** shows possible
+models. A filename or path is a hint until the index has stronger evidence.
+Search and Engines show logical file sizes. Models sort by name, whole-file
+SHA-256 and path on supporting servers. Hash shows the first 12 digits.
+Engines shows the recorded version and producer. An asterisk marks a
+producer credited by the Library when package metadata is missing.
+
+Record explains recognized labels and links to the offline Library.
+The next tabs show raw metadata, symbols, relationships and a bounded
+context map. Nothing here opens indexed file contents, launches an
 engine, scans a directory or changes the database. Engine candidates are
 saved observations; runtime compatibility remains unknown.
 
@@ -61,7 +82,9 @@ with unavailable allocation is not proof that a file occupies no space.
 ## The encyclopedia
 
 The library works offline. Search titles and article text, choose a section,
-and follow internal article or project-document links. Source URLs are
+and follow internal article or project-document links. **Backspace** or
+**← Back** retraces your steps to the previous article or the open record.
+In the search box, Backspace edits the query. Source URLs are
 displayed for reference; the client never fetches web content. Photo portraits
 are credited grayscale newspaper adaptations. Compatible terminals show PNGs;
 other terminals show a Unicode rendition of the same image. The library
@@ -104,22 +127,38 @@ class HelpScreen(ModalScreen):
         self.dismiss()
 
 
+@dataclass(frozen=True)
+class ReadingPosition:
+    article_id: str
+    query: str
+    section: str
+    scroll_y: float
+
+
 class Inspector(ModalScreen):
     BINDINGS = [("escape", "dismiss", "Close")]
 
-    def __init__(self, path):
+    def __init__(self, path, selection=None):
         super().__init__()
         self.path = path
+        self.selection = selection
         self.page_offset = 0
         self.history = []
         self.page_size = 30
 
     def compose(self):
         with Vertical(id="inspector-box"):
-            yield Static(Text("INSPECT  " + clean(self.path)), id="inspect-title")
+            yield Static(Text("INSPECT  " + clean(folder(self.path)), no_wrap=True, overflow="ellipsis"),
+                         id="inspect-title")
             yield Static("Loading saved evidence…", id="inspect-message", markup=False)
-            with TabbedContent():
-                with TabPane("Metadata & symbols"):
+            with TabbedContent(initial="record-tab"):
+                with TabPane("Record", id="record-tab"):
+                    with Horizontal(id="record-head"):
+                        yield Static("Field", classes="record-field")
+                        yield Static("Value", classes="record-value")
+                        yield Static("Library", classes="record-link")
+                    yield VerticalScroll(id="record")
+                with TabPane("Metadata & symbols", id="metadata-tab"):
                     with VerticalScroll():
                         yield Static(id="metadata", markup=False)
                 with TabPane("Relationships"):
@@ -136,15 +175,35 @@ class Inspector(ModalScreen):
     def on_mount(self):
         self.load()
 
+    async def show_record(self, node):
+        rows = []
+        for i, field in enumerate(record_fields(node, self.app.article_by_id)):
+            if field.article in self.app.article_by_id:
+                target = field.article + ("#" + field.anchor if field.anchor else "")
+                link = Button("↗ " + field.link, name=target, id=f"record-link-{i}", classes="record-link")
+            else:
+                link = Static("", classes="record-link")
+            rows.append(Horizontal(
+                Static(Text(clean(field.title)), classes="record-field"),
+                Static(Text(clean(field.value), overflow="fold"), classes="record-value"),
+                link, classes="record-row alternate" if i % 2 else "record-row"))
+        await self.query_one("#record", VerticalScroll).mount_all(rows)
+
     @work(exclusive=True)
     async def load(self):
         try:
             node = await self.app.rpc("get", path=self.path)
             self.query_one("#metadata", Static).update(evidence(node))
+            if node:
+                await self.show_record(node)
             self.query_one("#inspect-message", Static).update(
-                "Saved checkpoint evidence · no file contents opened" if node else "Path is no longer indexed")
+                "Saved checkpoint · Tab to a link · Enter opens Library" if node else "Path is no longer indexed")
         except ClientError as exc:
-            self.query_one("#inspect-message", Static).update("Metadata unavailable; other evidence is requested independently.")
+            if self.selection:
+                await self.show_record(self.selection)
+            self.query_one("#inspect-message", Static).update(
+                "Metadata unavailable · Showing the selected row" if self.selection else
+                "Metadata unavailable · Check Relationships and Context map")
             self.query_one("#metadata", Static).update(clean(exc))
         for method in ("relations", "context"):
             if method not in self.app.methods:
@@ -168,7 +227,11 @@ class Inspector(ModalScreen):
 
     @on(Button.Pressed)
     async def buttons(self, event):
-        if event.button.id == "close-inspector":
+        if event.button.has_class("record-link"):
+            # Keep the actual screen, including its loaded record, focus and scroll.
+            self.app.install_screen(self, "library-record")
+            self.dismiss(event.button.name)
+        elif event.button.id == "close-inspector":
             self.dismiss()
         elif event.button.id in {"relations-prev", "relations-next"}:
             if event.button.id == "relations-next":
@@ -209,12 +272,16 @@ class FilegnosApp(App):
                 raise ValueError(f"Unknown Library article ID: {start_article!r}")
         self.current_article = None
         self._article_render = None
+        self._reading_history = deque(maxlen=100)
+        self._library_origin = None
         self.start_path = start_path
         self.start_article = start_article
         self.offline = offline
         self.portrait_backend = portrait_backend or PortraitBackend()
         self.connected = False
         self.methods = set()
+        self.engine_grouping = False
+        self.model_order = False
         self.current_path = None
         self.current_node = {}
         self.usage = {}
@@ -225,6 +292,9 @@ class FilegnosApp(App):
         self.histories = {key: [] for key in self.offsets}
         self.page_sizes = dict.fromkeys(self.offsets, 60)
         self.search_params = {"query": "", "summary": True}
+        self.browse_source = False
+        self.source_group = None
+        self.group_position = None
         self.tree_loaded = set()
         self.tree_epoch = 0
         self.initializing = True
@@ -264,7 +334,7 @@ class FilegnosApp(App):
                     yield Button("Accounting details", id="accounting")
                     yield Static("Enter a category to search it across all roots.", classes="inline-note")
             with Vertical(id="search"):
-                yield Static("INDEX SEARCH  /  all indexed roots · Enter a result to inspect", classes="panel-title")
+                yield Static("INDEX SEARCH  /  all indexed roots · Enter a result to inspect", id="search-title", classes="panel-title")
                 with VerticalScroll(id="filters"):
                     with Horizontal(classes="filter-row"):
                         yield Input(placeholder="Path contains…", id="query")
@@ -278,8 +348,17 @@ class FilegnosApp(App):
                             yield Select([(label + ": any", "any"), (label + ": yes", "yes"), (label + ": no", "no")],
                                          value="any", allow_blank=False, id="filter-" + flag)
                         yield Button("Find", id="find", variant="primary")
+                with Horizontal(id="source-tools"):
+                    yield Select([("All source groups", "all"), ("Git projects", "git"),
+                                  ("Apps outside Git", "application"), ("Dependencies", "dependency"),
+                                  ("Virtual environments", "venv"), ("Caches", "cache"),
+                                  ("Other sources", "loose")],
+                                 value="all", allow_blank=False, id="source-kind")
+                    yield Button("↑ Groups", id="source-back")
+                    yield Static("Find searches individual files.", classes="inline-note")
                 yield Static("Search paths and existing classifications. No files are read.", id="search-note", markup=False)
-                yield DataTable(id="results", cursor_type="row", zebra_stripes=True)
+                yield DataTable(id="results", cursor_type="row", zebra_stripes=True, fixed_columns=1)
+                yield Static("", id="result-detail", markup=False, classes="selection-detail")
                 with Horizontal(classes="toolbar"):
                     yield Button("Previous", id="results-prev", disabled=True)
                     yield Button("Next", id="results-next", disabled=True)
@@ -288,15 +367,18 @@ class FilegnosApp(App):
                     yield Button("Source code", id="find-source")
             with Vertical(id="engines"):
                 yield Static("ENGINE REGISTER  /  indexed candidates & related commands", classes="panel-title")
-                yield Static("Compatibility is unknown. A saved command is not proof of an installed, runnable engine.", id="engine-note", markup=False)
-                yield DataTable(id="engine-table", cursor_type="row", zebra_stripes=True)
+                yield Static("A saved command does not prove that the engine can run.", id="engine-note", markup=False)
+                yield DataTable(id="engine-table", cursor_type="row", zebra_stripes=True, fixed_columns=1)
+                yield Static("", id="engine-detail", markup=False, classes="selection-detail")
                 with Horizontal(classes="toolbar"):
                     yield Button("Previous", id="engine-table-prev", disabled=True)
                     yield Button("Next", id="engine-table-next", disabled=True)
                     yield Button("Read engine dossier", id="engine-dossier")
             with Horizontal(id="library"):
                 with Vertical(id="library-index"):
-                    yield Static("ENCYCLOPEDIA", classes="panel-title")
+                    with Horizontal(id="library-nav"):
+                        yield Button("← Back", id="library-back", disabled=True, tooltip="Backspace")
+                        yield Static("ENCYCLOPEDIA", classes="panel-title")
                     yield Input(placeholder="Search the encyclopedia…", id="article-query")
                     yield Select([("All sections", "all")] + [(section, section) for section in
                                  dict.fromkeys(a.section for a in self.articles)], value="all", allow_blank=False, id="article-section")
@@ -322,8 +404,7 @@ class FilegnosApp(App):
         self.theme = "textual-dark"
         self.screen.set_class(self.size.width < 100 or self.size.height < 30, "compact")
         columns = {"files": ("Name", "Category", "Bytes", "State"),
-                   "results": ("Path", "Kind", "Category", "Logical bytes"),
-                   "engine-table": ("Engine", "Role", "Path", "Compatibility"),
+                   "results": search_table([], None)[0], "engine-table": engine_table([], self.article_by_id)[0],
                    "categories": ("Category", "Bytes", "Files"), "articles": ("Article", "Section")}
         for key, labels in columns.items():
             self.query_one("#" + key, DataTable).add_columns(*labels)
@@ -334,7 +415,7 @@ class FilegnosApp(App):
         else:
             self.action_connect()
         if self.offline or self.start_article is not None:
-            self.action_view("library")
+            self._show_view("library")
 
     def on_resize(self, event):
         self.screen.set_class(event.size.width < 100 or event.size.height < 30, "compact")
@@ -363,6 +444,17 @@ class FilegnosApp(App):
             if not isinstance(caps, dict) or caps.get("api_version") != 1:
                 raise ClientError("This client requires Filegnos API v1")
             self.methods = set(caps.get("methods", []))
+            self.engine_grouping = caps.get("engine_grouping", False)
+            self.model_order = caps.get("model_order", False)
+            if self.browse_source and "source_groups" not in self.methods:
+                self.browse_source = False
+                self.source_group = self.group_position = None
+                self.query_one("#source-tools").display = False
+                self.offsets["results"] = 0
+                self.histories["results"].clear()
+                self.fill_table("results", [], [])
+                self.query_one("#search-title", Static).update("INDEX SEARCH  /  all indexed roots")
+                self.query_one("#search-note", Static).update("Source groups unavailable. Use Find to list files.")
             status = await self.rpc("status")
             self.connected = True
             self.query_one("#connection", Static).update(
@@ -411,12 +503,43 @@ class FilegnosApp(App):
             tree.root.add(Text(clean(path)), data={"path": path, "kind": "directory"})
         tree.root.expand()
 
-    def fill_table(self, key, rows, cells):
+    def fill_table(self, key, rows, cells, *, labels=None):
         table = self.query_one("#" + key, DataTable)
-        table.clear()
+        table.clear(columns=labels is not None)
+        if labels is not None:
+            table.add_columns(*labels)
         self.rows[key] = rows
         for number, row in enumerate(cells):
-            table.add_row(*(Text(clean(cell)) for cell in row), key=str(number))
+            values = [Text(clean(cell)) for cell in row]
+            if labels:
+                # Bound descriptive columns, keeping full paths horizontally scrollable.
+                for label, value in zip(labels, values):
+                    if label in COLUMN_LIMITS:
+                        extra = max(0, self.size.width - 80)
+                        bonus = extra // 2 if label == "Model" else extra // 5
+                        value.truncate(COLUMN_LIMITS[label] + bonus, overflow="ellipsis")
+                    if label in {"Size", "Files"}:
+                        value.justify = "right"
+            table.add_row(*values, key=str(number))
+        if key in {"results", "engine-table"}:
+            self.show_selection(key)
+
+    @on(DataTable.RowHighlighted, "#results")
+    @on(DataTable.RowHighlighted, "#engine-table")
+    def selection_changed(self, event):
+        self.show_selection(event.data_table.id)
+
+    def show_selection(self, key):
+        row = self.selected_row(key)
+        text = ""
+        if row:
+            if row.get("category") in {"model", "model_candidate"}:
+                text = model_label(row)[0] + "  ·  "
+            elif "group" in row:
+                text = (row["application"] + "  ·  ") if row.get("application") else ""
+            text += row["path"]
+        selector = "#result-detail" if key == "results" else "#engine-detail"
+        self.query_one(selector, Static).update(clean(text))
 
     def set_paging(self, key, count, actual):
         self.page_sizes[key] = actual
@@ -436,7 +559,7 @@ class FilegnosApp(App):
             if node is None:
                 raise ClientError("Path is not indexed: " + path)
             if node.get("kind") != "directory":
-                self.push_screen(Inspector(node["path"]))
+                self.inspect_path(node["path"], node)
                 return
             path = node["path"]
             rows, actual = await self.page("children", path=path, metric=self.metric, offset=self.offsets["files"])
@@ -500,7 +623,7 @@ class FilegnosApp(App):
         elif data.get("kind") == "directory":
             self.open_directory(data["path"])
         else:
-            self.push_screen(Inspector(data["path"]))
+            self.inspect_path(data["path"], data)
 
     @on(Select.Changed, "#roots")
     def root_changed(self, event):
@@ -515,23 +638,44 @@ class FilegnosApp(App):
                 self.open_directory(self.current_path)
 
     def action_view(self, view):
-        self.query_one("#views", ContentSwitcher).current = view
-        # Inventory controls have no effect on the offline encyclopedia.
-        self.query_one("#scope").display = view != "library"
-        self.query_one("#breadcrumb").display = view != "library"
-        for button in self.query("#menu Button"):
-            button.set_class(button.id == "nav-" + view, "active")
+        current = self.query_one("#views", ContentSwitcher).current
+        if view == "library" and current != "library":
+            self._library_origin = (current, self.focused)
+            self.query_one("#library-back", Button).disabled = False
+        elif current == "library" and view != "library":
+            # Choosing another view explicitly ends this visit to the Library.
+            self._reading_history.clear()
+            self._library_origin = None
+            self.query_one("#library-back", Button).disabled = True
+            record = self._take_library_record()
+            if record is not None:
+                record.remove()
+        self._show_view(view)
         if view == "engines" and self.connected:
             self.load_engines()
+
+    def _show_view(self, view, focus=None):
+        self.query_one("#views", ContentSwitcher).current = view
+        # Search and Engines cover all roots, regardless of the Tree selection.
+        self.query_one("#scope").display = view in {"tree", "areas"}
+        self.query_one("#breadcrumb").display = view in {"tree", "areas"}
+        for button in self.query("#menu Button"):
+            button.set_class(button.id == "nav-" + view, "active")
         targets = {"tree": "files", "areas": "disk-map", "search": "query", "engines": "engine-table",
                    "library": "articles", "status": "status"}
-        self.query_one("#" + targets[view]).focus()
+        target = focus if focus is not None and focus.is_mounted else self.query_one("#" + targets[view])
+        target.focus(scroll_visible=False)
 
     def action_help(self):
         self.push_screen(HelpScreen())
 
     def action_up(self):
-        if self.query_one("#views", ContentSwitcher).current in {"tree", "areas"}:
+        view = self.query_one("#views", ContentSwitcher).current
+        if view == "library":
+            self.library_back()
+        elif view == "search" and self.source_group:
+            self.return_to_groups()
+        elif view in {"tree", "areas"}:
             parent = self.current_node.get("parent")
             if parent and self.current_path != self.current_node.get("root"):
                 self.open_directory(parent)
@@ -554,8 +698,10 @@ class FilegnosApp(App):
             self.action_view(key[4:])
         elif key == "parent":
             self.action_up()
+        elif key == "library-back":
+            self.library_back()
         elif key == "inspect-current" and self.current_path:
-            self.push_screen(Inspector(self.current_path))
+            self.inspect_path(self.current_path, self.current_node)
         elif key == "find":
             self.submit_search()
         elif key == "find-models":
@@ -563,7 +709,9 @@ class FilegnosApp(App):
         elif key == "find-candidates":
             self.category_search("model_candidate")
         elif key == "find-source":
-            self.category_search("source")
+            self.category_search("source", grouped=True)
+        elif key == "source-back":
+            self.return_to_groups()
         elif key == "engine-dossier":
             row = self.selected_row("engine-table")
             if row:
@@ -598,26 +746,81 @@ class FilegnosApp(App):
         if row is None:
             return
         if key == "articles":
-            self.show_article(row.id)
+            self.open_reference(row.id)
         elif key == "categories":
             self.category_search(row)
         elif key == "files" and row.get("kind") == "directory":
             self.open_directory(row["path"])
+        elif key == "results" and "group" in row:
+            self.group_position = (self.offsets[key], self.histories[key], event.cursor_row)
+            self.source_group = row
+            self.reset_results()
         else:
-            self.push_screen(Inspector(row["path"]))
+            self.inspect_path(row["path"], row)
+
+    def inspect_path(self, path, selection):
+        self.push_screen(Inspector(path, selection), self.open_reference)
+
+    def _take_library_record(self):
+        if self.is_screen_installed("library-record"):
+            record = self.get_screen("library-record")
+            self.uninstall_screen(record)
+            return record
+
+    def library_back(self):
+        if self._reading_history:
+            position = self._reading_history.pop()
+            self._set_library_filters(position.query, position.section)
+            self.show_article(position.article_id, scroll_y=position.scroll_y)
+            self.query_one("#articles").focus()
+        elif self._library_origin:
+            view, focus = self._library_origin
+            self._library_origin = None
+            # Restore the existing table, without issuing another search or engine query.
+            self._show_view(view, focus)
+            record = self._take_library_record()
+            if record is not None:
+                self.push_screen(record, self.open_reference)
+        self.query_one("#library-back", Button).disabled = not (self._reading_history or self._library_origin)
+
+    def _set_library_filters(self, query, section):
+        search = self.query_one("#article-query", Input)
+        selector = self.query_one("#article-section", Select)
+        if (search.value, selector.value) != (query, section):
+            with self.prevent(Input.Changed, Select.Changed):
+                search.value, selector.value = query, section
+            self.filter_articles(select=False)
+
+    def open_reference(self, article_id, anchor=""):
+        if article_id and "#" in article_id and article_id not in self.article_by_id:
+            article_id, _, anchor = article_id.partition("#")
+        if article_id not in self.article_by_id:
+            return
+        if self.query_one("#views", ContentSwitcher).current != "library":
+            self.action_view("library")
+        elif self.current_article and (self.current_article.id != article_id or anchor):
+            self._reading_history.append(ReadingPosition(
+                self.current_article.id, self.query_one("#article-query", Input).value,
+                self.query_one("#article-section", Select).value,
+                self.query_one("#article-reader", VerticalScroll).scroll_y))
+            self.query_one("#library-back", Button).disabled = False
+        if not any(article.id == article_id for article in self.rows["articles"]):
+            self._set_library_filters("", "all")
+        self.show_article(article_id, anchor)
 
     @on(DiskMap.CategorySelected)
     def map_selected(self, event):
         self.category_search(event.category)
 
-    def category_search(self, category):
+    def category_search(self, category, *, grouped=False):
         for key in ("query", "language", "repository", "manifest"):
             self.query_one("#" + key, Input).value = ""
         for key in ("venv", "cache", "dependency"):
             self.query_one("#filter-" + key, Select).value = "any"
         self.query_one("#category", Input).value = category
         self.action_view("search")
-        self.submit_search()
+        self.submit_search(grouped=grouped)
+        self.query_one("#results", DataTable).focus()
 
     @on(Input.Submitted)
     def input_submitted(self, event):
@@ -626,7 +829,7 @@ class FilegnosApp(App):
         elif event.input.id in {"query", "category", "language", "repository", "manifest"}:
             self.submit_search()
 
-    def submit_search(self):
+    def submit_search(self, *, grouped=False):
         params = {"query": self.query_one("#query", Input).value, "summary": True}
         for key in ("category", "language", "repository", "manifest"):
             value = self.query_one("#" + key, Input).value.strip()
@@ -637,26 +840,106 @@ class FilegnosApp(App):
             if value in {"yes", "no"}:
                 params[key] = value == "yes"
         self.search_params = params
+        self.browse_source = grouped and "source_groups" in self.methods
+        self.source_group = self.group_position = None
+        self.query_one("#source-tools").display = self.browse_source
+        if self.browse_source:
+            with self.prevent(Select.Changed):
+                self.query_one("#source-kind", Select).value = "all"
+        self.reset_results()
+
+    @on(Select.Changed, "#source-kind")
+    def source_kind_changed(self, event):
+        if self.browse_source and event.value is not Select.BLANK:
+            self.source_group = self.group_position = None
+            self.reset_results()
+
+    def reset_results(self):
         self.offsets["results"] = 0
-        self.histories["results"].clear()
+        self.histories["results"] = []
         self.run_search()
 
+    def return_to_groups(self):
+        if self.group_position:
+            self.offsets["results"], self.histories["results"], position = self.group_position
+            self.source_group = self.group_position = None
+            self.run_search(position=position)
+            self.query_one("#results", DataTable).focus()
+
+    async def source_results(self, offset):
+        if self.source_group:
+            group = self.source_group
+            result, actual = await self.page("source_groups", group=group["group"], offset=offset)
+            rows, total = result["nodes"], result["summary"]["matches"]
+            fields = source_files(rows, group)
+            trail = []
+            if group["repository"]:
+                trail.append("Git " + folder(group["repository"]))
+            if group["application"]:
+                trail.append("App " + group["application"])
+            if group["kind"] not in {"git", "application"}:
+                trail.append(source_kind(group) if group["kind"] != "loose" else group["path"])
+            note = f"{total:,} {'file' if total == 1 else 'files'} · " + clean(" › ".join(trail))
+        else:
+            kind = self.query_one("#source-kind", Select).value
+            params = {} if kind == "all" else {"kind": kind}
+            result, actual = await self.page("source_groups", offset=offset, **params)
+            rows, summary = result["groups"], result["summary"]
+            total = summary["groups"]
+            fields = source_table(rows)
+            files = summary["files"] if kind == "all" else summary["by_kind"][kind]
+            note = (f"{total:,} groups · {files:,} files · All roots · "
+                    f"{summary['repositories']:,} Git repos · {summary['applications']:,} apps")
+            if kind == "all":
+                counts = summary["by_kind"]
+                note += (f"\n{counts['dependency']:,} in dependencies · {counts['venv']:,} in venvs"
+                         f" · {counts['cache']:,} in caches")
+        return rows, actual, total, fields, note
+
     @work(exclusive=True, group="search")
-    async def run_search(self):
+    async def run_search(self, position=0):
         if not self.connected:
             self.query_one("#search-note", Static).update("Offline. Press F8 to connect before searching the index.")
             return
+        offset = self.offsets["results"]
+        groups = self.browse_source and not self.source_group
+        self.query_one("#search-title", Static).update(
+            "SOURCE CODE  /  Git repository › application › files · Enter opens a group" if groups else
+            "SOURCE FILES  /  Backspace returns to groups · Enter inspects" if self.source_group else
+            "INDEX SEARCH  /  all indexed roots · Enter a result to inspect")
+        self.query_one("#source-back", Button).disabled = not self.source_group
         self.query_one("#search-note", Static).update("Searching saved observations…")
+        self.fill_table("results", [], [])
+        self.query_one("#results-prev", Button).disabled = True
+        self.query_one("#results-next", Button).disabled = True
         try:
-            result, actual = await self.page("search", offset=self.offsets["results"], **self.search_params)
-            rows = result["nodes"]
-            summary = result["summary"]
-            self.fill_table("results", rows, [(r["path"], r["kind"], r.get("category", "unknown"), size(r.get("size"))) for r in rows])
+            if self.browse_source:
+                rows, actual, total, fields, note = await self.source_results(offset)
+            else:
+                category = self.search_params.get("category")
+                order = {"model_order": True} if self.model_order and category in {"model", "model_candidate"} else {}
+                result, actual = await self.page("search", offset=offset, **self.search_params, **order)
+                rows, summary = result["nodes"], result["summary"]
+                total = summary["matches"]
+                fields = search_table(rows, category)
+                note = f"{total:,} matches across all roots"
+                if category == "model_candidate":
+                    note += " · Filename and path are hints · See Models for recognized files"
+                elif category == "model":
+                    note += " · Hash = first 12 digits of SHA-256 · Enter for full digest"
+                if order:
+                    note += " · Sorted by name, hash, path"
+                if category not in {"model", "model_candidate"}:
+                    note += (f" · {summary.get('sources', 0):,} source files"
+                             f" · AST parsed {summary.get('ast', {}).get('parsed', 0):,}")
+            labels, cells = fields
+            self.fill_table("results", rows, cells, labels=labels)
+            if position and rows:
+                self.query_one("#results", DataTable).move_cursor(row=min(position, len(rows) - 1))
             self.set_paging("results", len(rows), actual)
-            self.query_one("#results-next", Button).disabled = self.offsets["results"] + len(rows) >= summary["matches"]
-            self.query_one("#search-note", Static).update(
-                f"{summary['matches']:,} matches across all roots · offset {self.offsets['results']} · "
-                f"{summary.get('sources', 0):,} source files · AST parsed {summary.get('ast', {}).get('parsed', 0):,} · saved checkpoint")
+            self.query_one("#results-next", Button).disabled = offset + len(rows) >= total
+            page = f"{offset + 1}–{offset + len(rows)} of " if rows and total > len(rows) else ""
+            self.query_one("#search-note", Static).update(page + note)
         except ClientError as exc:
             self.query_one("#search-note", Static).update("Search failed: " + clean(exc))
             self.failure(exc)
@@ -670,11 +953,15 @@ class FilegnosApp(App):
             self.query_one("#engine-note", Static).update("This server does not advertise engines. Use Search with category inference_engine_candidate, or read the library dossiers.")
             return
         try:
-            rows, actual = await self.page("engines", offset=self.offsets["engine-table"])
-            self.fill_table("engine-table", rows, [(r["engine"], r["role"], r["path"], r.get("runtime_compatibility", "unknown")) for r in rows])
+            params = {"grouped": True} if self.engine_grouping else {}
+            rows, actual = await self.page("engines", offset=self.offsets["engine-table"], **params)
+            labels, cells = engine_table(rows, self.article_by_id)
+            self.fill_table("engine-table", rows, cells, labels=labels)
             self.set_paging("engine-table", len(rows), actual)
+            order = "By engine family · runtimes first" if self.engine_grouping else "By path"
             self.query_one("#engine-note", Static).update(
-                f"{len(rows)} candidates · offset {self.offsets['engine-table']} · compatibility unknown · Enter inspects; dossier explains the project")
+                f"{order} · {len(rows)} candidates · offset {self.offsets['engine-table']} · Enter inspects"
+                "\n* Producer from Library · Version from package metadata")
         except ClientError as exc:
             self.failure(exc)
 
@@ -684,13 +971,15 @@ class FilegnosApp(App):
         if not self.initializing:
             self.filter_articles()
 
-    def filter_articles(self, *, initial=False):
+    def filter_articles(self, *, initial=False, select=True):
         query = self.query_one("#article-query", Input).value.casefold().strip()
         section = self.query_one("#article-section", Select).value
         rows = [article for article in self.articles
                 if (section == "all" or article.section == section)
                 and (not query or query in (article.title + " " + article.summary + " " + article.body).casefold())]
         self.fill_table("articles", rows, [(a.title, a.section) for a in rows])
+        if not select:
+            return
         if rows:
             # Explicit IDs are exact; the default README lookup ignores case.
             # Later filtering preserves the reader's current selection.
@@ -709,7 +998,7 @@ class FilegnosApp(App):
             self.query_one("#portrait-panel").display = False
             self.query_one("#article-source", Static).update("")
 
-    def show_article(self, article_id, anchor=""):
+    def show_article(self, article_id, anchor="", *, scroll_y=0):
         article = self.article_by_id.get(article_id)
         if not article:
             return
@@ -727,16 +1016,19 @@ class FilegnosApp(App):
         self.query_one("#portrait-panel", VerticalScroll).scroll_home(animate=False)
         self.query_one("#portrait-mode", Static).update(self.portrait_backend.reason)
         body = article.body.partition("\n")[2] if article.body.startswith("# ") else article.body
-        self._article_render = self.render_article(body, anchor)
+        self._article_render = self.render_article(body, anchor, scroll_y)
         self.query_one("#article-source", Static).update(clean(article.source))
 
     @work(exclusive=True, group="article")
-    async def render_article(self, body, anchor=""):
+    async def render_article(self, body, anchor="", scroll_y=0):
         markdown = self.query_one("#article", Markdown)
         await markdown.update(body)
-        self.query_one("#article-reader", VerticalScroll).scroll_home(animate=False)
+        reader = self.query_one("#article-reader", VerticalScroll)
+        reader.scroll_home(animate=False)
         if anchor:
             self.call_after_refresh(markdown.goto_anchor, anchor)
+        elif scroll_y:
+            self.call_after_refresh(reader.scroll_to, y=scroll_y, animate=False, immediate=True)
 
     @on(Portrait.CreditsRequested, "#portrait")
     async def portrait_credits(self, event):
@@ -764,12 +1056,9 @@ class FilegnosApp(App):
             reader.scroll_to_widget(headings[-1], top=True, animate=False, immediate=True)
 
     def show_engine_article(self, engine):
-        normalized = engine.replace("_", "-").casefold()
-        article = next((a for a in self.articles if "engine" in a.section.casefold() and
-                        (normalized in a.id.casefold() or engine.casefold() in a.title.casefold())), None)
+        article = self.article_by_id.get(engine_article_id(engine))
         if article:
-            self.action_view("library")
-            self.show_article(article.id)
+            self.open_reference(article.id)
         else:
             self.notify("No dossier for this engine. Its saved evidence is available with Enter.")
 
@@ -789,7 +1078,7 @@ class FilegnosApp(App):
             relative = posixpath.normpath(posixpath.join(posixpath.dirname(current.id), target)) if current else ""
             article = self.article_by_id.get(relative) or self.article_by_id.get("project/" + target)
         if article:
-            self.show_article(article.id, anchor)
+            self.open_reference(article.id, anchor)
         else:
             self.notify("This link is not bundled in the offline library: " + clean(href))
 

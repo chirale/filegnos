@@ -21,7 +21,8 @@ try:
 except ImportError:
     textual = None
 else:
-    from textual.widgets import Button, ContentSwitcher, DataTable, Input, Markdown, Select, Static, Tree
+    from textual.geometry import Region
+    from textual.widgets import Button, ContentSwitcher, DataTable, Input, Markdown, Select, Static, TabbedContent, TabPane, Tree
     from filegnos_tui.app import AccountingScreen, FilegnosApp, Inspector
     from filegnos_tui.treemap import DiskMap
 
@@ -68,7 +69,7 @@ class TerminalSocketTests(unittest.IsolatedAsyncioTestCase):
         self.write("src/nested/inner.py", "import pathlib\ndef calculate(): return 42\n")
         self.write(".cache/cached.py", "import os\n")
         self.write("weights.gguf", "GGUF")
-        self.write("bin/llama-cli.exe" if os.name == "nt" else "bin/llama-cli", "")
+        self.write("bin/llama-cli.exe" if os.name == "nt" else "bin/llama-cli", "").chmod(0o755)
         self.database = self.home / "index.sqlite"
         with Index(self.database) as writer:
             writer.scan(self.root)
@@ -125,6 +126,339 @@ class TerminalSocketTests(unittest.IsolatedAsyncioTestCase):
 
     def content(self, app, selector):
         return str(app.query_one(selector, Static).content)
+
+    def painted(self, app, selector="#results"):
+        table = app.query_one(selector, DataTable)
+        region = Region(0, 0, table.size.width, table.size.height)
+        return "\n".join(strip.text for strip in table.render_lines(region))
+
+    async def test_source_groups_filter_drill_down_and_restore_position(self):
+        self.write("apps/web/package.json", '{"name":"@team/frontend"}')
+        self.write("apps/web/node_modules/lib/package.json", '{"name":"lib"}')
+        self.write("apps/web/node_modules/lib/library.js", "let x = 1")
+        self.write("apps/web/bootstrap.js", "let y = 2")
+        with Index(self.database) as writer:
+            writer.scan(self.root)
+            writer.enrich()
+        app = FilegnosApp(client=Client(timeout=2))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.settle(app, pilot)
+            await pilot.press("f4")
+            await pilot.click("#find-source")
+            await self.settle(app, pilot)
+            overview = self.painted(app)
+            for value in ("Git repository", "project", "Application", "@team/frontend", "Cache"):
+                self.assertIn(value, overview)
+            self.select_row(app, "results", lambda r: r["kind"] == "git" and r["application"] == "@team/frontend")
+            await pilot.press("enter")
+            await self.settle(app, pilot)
+            self.assertEqual([r["name"] for r in app.rows["results"]], ["bootstrap.js"])
+            self.assertIn("@team/frontend", self.painted(app) + self.content(app, "#search-note"))
+            await pilot.press("backspace")
+            await self.settle(app, pilot)
+            self.assertEqual(app.selected_row("results")["application"], "@team/frontend")
+            app.query_one("#source-kind", Select).value = "dependency"
+            await self.settle(app, pilot)
+            self.assertIn("node_modules", self.painted(app))
+            self.assertEqual(len(app.rows["results"]), 1)
+            self.assertEqual(app.rows["results"][0]["application"], "@team/frontend")
+            await pilot.press("enter")
+            await self.settle(app, pilot)
+            self.assertEqual([r["name"] for r in app.rows["results"]], ["library.js"])
+            await pilot.press("enter")
+            await self.settle(app, pilot)
+            self.assertEqual(app.screen.path, self.path("apps/web/node_modules/lib/library.js"))
+            await pilot.press("escape")
+            await pilot.click("#source-back")
+            await self.settle(app, pilot)
+            self.assertEqual(app.selected_row("results")["kind"], "dependency")
+            await pilot.click("#find")
+            await self.settle(app, pilot)
+            self.assertFalse(app.query_one("#source-tools").display)
+            self.assertIn("Dependency", self.painted(app))
+
+    async def test_model_identity_and_sizes_are_visible_before_long_paths(self):
+        from test_filegnos_identity import gguf
+        prefix = "directory-" * 12
+        self.write(prefix + "/bootstrap/model.onnx", "X" * 2048)
+        self.write(prefix + "/opaque.gguf").write_bytes(gguf(name="Declared Model", file_type=15))
+        with Index(self.database) as writer:
+            writer.scan(self.root)
+            writer.enrich()
+        app = FilegnosApp(client=Client(timeout=2))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.settle(app, pilot)
+            await pilot.press("f4")
+            await pilot.click("#find-candidates")
+            await self.settle(app, pilot)
+            self.assertIn("2.0 KiB", self.painted(app))
+            self.assertIn("bootstrap", self.painted(app))
+            self.assertIn("Path", self.painted(app))
+            await pilot.click("#find-models")
+            await self.settle(app, pilot)
+            self.assertIn("Declared Model", self.painted(app))
+            self.assertIn("Q4_K_M", self.painted(app))
+            self.assertIn("Metadata", self.painted(app))
+            app.query_one("#category", Input).value = ""
+            app.query_one("#query", Input).value = "model.onnx"
+            await pilot.click("#find")
+            await self.settle(app, pilot)
+            self.assertIn("2.0 KiB", self.painted(app))
+            self.assertIn("model.onnx", self.painted(app))
+            self.assertEqual(app.selected_row("results")["path"], self.path(prefix + "/bootstrap/model.onnx"))
+
+    async def test_engine_metadata_and_sizes_visible_without_horizontal_scrolling(self):
+        prefix = "long-package-folder-" * 5
+        self.write(prefix + "/bin/opencode.exe", "x" * 2048)
+        self.write(prefix + "/package.json", json.dumps({
+            "name": "@opencode/cli", "producer": "Example Studio", "releaseDate": "2026-03-16",
+            "version": "2.0.4"}))
+        with Index(self.database) as writer:
+            writer.scan(self.root)
+            writer.enrich()
+        app = FilegnosApp(client=Client(timeout=2))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.settle(app, pilot)
+            await pilot.press("f5")
+            await self.settle(app, pilot)
+            register = self.painted(app, "#engine-table")
+            for value in ("2.0 KiB", "0 B", "Producer", "Example Studio", "* Georgi Gerganov", "Version", "2.0.4"):
+                self.assertIn(value, register)
+            self.assertNotIn("Compatibility", register)
+            self.assertNotIn("Released", register)
+            self.assertNotIn("2026-03-16", register)
+            self.assertEqual([r["engine"] for r in app.rows["engine-table"]], ["llama.cpp", "opencode"])
+            self.select_row(app, "engine-table", lambda r: r["engine"] == "opencode")
+            await pilot.press("enter")
+            await self.settle(app, pilot)
+            self.assertIn("Example Studio (Metadata)", self.record_values(app))
+            self.assertIn("2.0.4", self.record_values(app))
+
+    def record_values(self, app):
+        return [str(cell.content) for cell in app.screen.query("#record .record-value")]
+
+    async def test_record_links_open_matching_articles_and_raw_evidence_is_second(self):
+        import hashlib
+        from test_filegnos_identity import gguf
+        data = gguf(name="My model", finetune="1.1B-qat", file_type=15)
+        self.write("test.gguf").write_bytes(data)
+        digest = hashlib.sha256(data).hexdigest()
+        with Index(self.database) as writer:
+            writer.scan(self.root)
+            writer.enrich()
+            writer.verify_models(hash_all=True)
+        app = FilegnosApp(client=Client(timeout=2))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.settle(app, pilot)
+            app.query_one("#article-query", Input).value = "not-a-real-article"
+            await pilot.press("f4")
+            await pilot.click("#find-models")
+            await self.settle(app, pilot)
+            self.assertIn(digest[:12], self.painted(app))
+            self.assertTrue(any(m == "search" and p.get("model_order") for m, p in self.server.calls))
+            await pilot.click("#results", offset=(4, 1))
+            await self.settle(app, pilot)
+            tabs = app.screen.query_one(TabbedContent)
+            self.assertEqual(tabs.active, "record-tab")
+            self.assertEqual([pane.id for pane in tabs.query(TabPane)][:2], ["record-tab", "metadata-tab"])
+            values = self.record_values(app)
+            self.assertIn(digest, values)
+            self.assertIn("1.1B-qat", values)
+            self.assertIn("About 1.1 billion parameters", values)
+            self.assertTrue(any("Q4_K_M" in v and "4-bit" in v for v in values))
+            links = {button.name: button for button in app.screen.query("#record Button")}
+            for key in ("gguf", "parameters", "qat", "quantization", "file-hashes"):
+                self.assertIn("concepts/" + key, links)
+            tabs.active = "metadata-tab"
+            await pilot.pause()
+            self.assertIn(digest, app.screen.query_one("#metadata", Static).content.code)
+            tabs.active = "record-tab"
+            await pilot.pause()
+            await pilot.click(links["concepts/qat"])
+            await self.settle(app, pilot)
+            self.assertEqual(app.query_one("#views", ContentSwitcher).current, "library")
+            self.assertEqual(app.current_article.id, "concepts/qat")
+            self.assertEqual(app.selected_row("articles").id, "concepts/qat")
+
+    async def test_mlx_weights_and_tensor_links_return_to_the_same_record(self):
+        from test_filegnos_layout import safetensors
+        data = safetensors({"__metadata__": {"format": "mlx", "modelspec.title": "Sample"},
+                            "w": {"dtype": "U8", "shape": [2], "data_offsets": [0, 2]}}) + b"ab"
+        self.write("sample.safetensors").write_bytes(data)
+        with Index(self.database) as writer:
+            writer.scan(self.root)
+            writer.enrich()
+        app = FilegnosApp(client=Client(timeout=2))
+        async with app.run_test(size=(110, 36)) as pilot:
+            await self.settle(app, pilot)
+            app.category_search("model")
+            await self.settle(app, pilot)
+            self.assertIn("MLX · safetensors", self.painted(app))
+            self.select_row(app, "results", lambda row: row["name"] == "sample.safetensors")
+            await pilot.press("enter")
+            await self.settle(app, pilot)
+            record = app.screen
+            links = {button.name: button for button in record.query("#record Button")}
+            for topic in ("mlx", "safetensors", "model-weights", "tensors"):
+                await pilot.click(links["concepts/" + topic])
+                await self.settle(app, pilot)
+                self.assertEqual(app.current_article.id, "concepts/" + topic)
+                await pilot.press("backspace")
+                await self.settle(app, pilot)
+                self.assertIs(app.screen, record)
+
+    async def test_library_back_restores_live_record_and_search_without_new_requests(self):
+        from test_filegnos_identity import gguf
+        self.write("distilled.gguf").write_bytes(gguf(
+            name="DeepSeek-R1-Distill-Qwen-7B", architecture="qwen2", finetune="7B-Instruct-QAT"))
+        with Index(self.database) as writer:
+            writer.scan(self.root)
+            writer.enrich()
+        app = FilegnosApp(client=Client(timeout=2))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.settle(app, pilot)
+            await pilot.press("f4")
+            await pilot.click("#find-models")
+            await self.settle(app, pilot)
+            self.select_row(app, "results", lambda row: row["name"] == "distilled.gguf")
+            await pilot.press("enter")
+            await self.settle(app, pilot)
+            record = app.screen
+            self.assertIsInstance(record, Inspector)
+            links = {button.name: button for button in record.query("#record Button")}
+            self.assertIn("models/deepseek", links)
+            button = links["models/qwen#architecture"]
+            button.focus()
+            await pilot.pause()
+            scroll = record.query_one("#record")
+            scroll.scroll_to_widget(button, top=True, animate=False)
+            await pilot.pause()
+            offset = scroll.scroll_y
+            self.assertGreater(offset, 0)
+            calls = list(self.server.calls)
+            await pilot.press("enter")
+            await self.settle(app, pilot)
+            self.assertEqual(app.current_article.id, "models/qwen")
+            self.assertGreater(app.query_one("#article-reader").scroll_y, 0)
+            markdown = app.query_one("#article", Markdown)
+            markdown.post_message(Markdown.LinkClicked(markdown, "article:concepts/attention"))
+            await self.settle(app, pilot)
+            self.assertEqual(app.current_article.id, "concepts/attention")
+            await pilot.press("backspace")
+            await self.settle(app, pilot)
+            self.assertEqual(app.current_article.id, "models/qwen")
+            await pilot.click("#library-back")
+            await self.settle(app, pilot)
+            self.assertIs(app.screen, record)
+            self.assertEqual(record.query_one(TabbedContent).active, "record-tab")
+            self.assertEqual(scroll.scroll_y, offset)
+            self.assertIs(record.focused, button)
+            # A second trip must work as well as the first.
+            await pilot.click(button)
+            await self.settle(app, pilot)
+            await pilot.press("backspace")
+            await self.settle(app, pilot)
+            self.assertIs(app.screen, record)
+            await pilot.press("escape")
+            await self.settle(app, pilot)
+            self.assertEqual(app.query_one("#views", ContentSwitcher).current, "search")
+            self.assertEqual(app.selected_row("results")["name"], "distilled.gguf")
+            self.assertIs(app.focused, app.query_one("#results"))
+            self.assertEqual(self.server.calls, calls)
+
+    async def test_library_back_retraces_filtered_links_without_intercepting_text_edits(self):
+        app = FilegnosApp(offline=True, start_article="concepts/quantization")
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.settle(app, pilot)
+            button = app.query_one("#library-back", Button)
+            self.assertTrue(button.disabled)
+            query = app.query_one("#article-query", Input)
+            section = app.query_one("#article-section", Select)
+            section.value = "Concepts"
+            query.value = "quantization"
+            await self.settle(app, pilot)
+            reader = app.query_one("#article-reader")
+            reader.scroll_to(y=4, animate=False)
+            await pilot.pause()
+            self.assertEqual(reader.scroll_y, 4)
+            markdown = app.query_one("#article", Markdown)
+            markdown.post_message(Markdown.LinkClicked(markdown, "article:engines/llama-cpp"))
+            await self.settle(app, pilot)
+            self.assertEqual(app.selected_row("articles").id, "engines/llama-cpp")
+            self.assertEqual(section.value, "all")
+            query.focus()
+            await pilot.press("l", "l", "backspace")
+            await self.settle(app, pilot)
+            self.assertEqual(query.value, "l")
+            self.assertFalse(button.disabled)
+            await pilot.click(button)
+            await self.settle(app, pilot)
+            self.assertEqual(section.value, "Concepts")
+            self.assertEqual(query.value, "quantization")
+            self.assertEqual(app.selected_row("articles").id, "concepts/quantization")
+            self.assertEqual(reader.scroll_y, 4)
+            self.assertTrue(button.disabled)
+
+    async def test_explicit_view_switch_discards_suspended_record(self):
+        app = FilegnosApp(client=Client(timeout=2))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.settle(app, pilot)
+            await pilot.press("f5")
+            await self.settle(app, pilot)
+            self.select_row(app, "engine-table", lambda row: row["engine"] == "llama.cpp")
+            calls = list(self.server.calls)
+            await pilot.click("#engine-dossier")
+            await self.settle(app, pilot)
+            await pilot.press("backspace")
+            await self.settle(app, pilot)
+            self.assertEqual(app.query_one("#views", ContentSwitcher).current, "engines")
+            self.assertEqual(app.selected_row("engine-table")["engine"], "llama.cpp")
+            self.assertEqual(self.server.calls, calls)
+            app.query_one("#engine-table").focus()
+            await pilot.press("enter")
+            await self.settle(app, pilot)
+            old_record = app.screen
+            await pilot.click(old_record.query_one("#record Button"))
+            await self.settle(app, pilot)
+            await pilot.press("f4")
+            await self.settle(app, pilot)
+            self.assertFalse(old_record.is_attached)
+            await pilot.press("f6", "backspace")
+            await self.settle(app, pilot)
+            self.assertEqual(app.query_one("#views", ContentSwitcher).current, "search")
+            self.assertNotIsInstance(app.screen, Inspector)
+
+    async def test_source_paging_and_fallback_on_older_service(self):
+        self.server.page_caps["source_groups"] = 1
+        app = FilegnosApp(client=Client(timeout=2))
+        async with app.run_test(size=(120, 40)) as pilot:
+            await self.settle(app, pilot)
+            await pilot.press("f4")
+            await pilot.click("#find-source")
+            await self.settle(app, pilot)
+            await pilot.click("#results-next")
+            await self.settle(app, pilot)
+            self.assertEqual(app.selected_row("results")["kind"], "cache")
+            app.query_one("#results", DataTable).focus()
+            await pilot.press("enter")
+            await self.settle(app, pilot)
+            self.assertEqual(app.selected_row("results")["name"], "cached.py")
+            await pilot.press("backspace")
+            await self.settle(app, pilot)
+            self.assertEqual(app.offsets["results"], 1)
+            self.assertEqual(app.selected_row("results")["kind"], "cache")
+            await pilot.click("#results-prev")
+            await self.settle(app, pilot)
+            self.assertEqual(app.selected_row("results")["kind"], "git")
+            self.server.missing_methods.add("source_groups")
+            await pilot.press("f8")
+            await self.settle(app, pilot)
+            self.server.calls.clear()
+            await pilot.click("#find-source")
+            await self.settle(app, pilot)
+            self.assertNotIn("source_groups", [method for method, _ in self.server.calls])
+            self.assertIn("Git + app", self.painted(app))
+            self.assertIn("Cache", self.painted(app))
 
     async def test_nested_navigation_tree_and_file_inspector_use_wire_evidence(self):
         app = FilegnosApp(client=Client(timeout=2))
@@ -336,6 +670,7 @@ class TerminalSocketTests(unittest.IsolatedAsyncioTestCase):
             await pilot.press("enter")
             await self.settle(app, pilot)
             self.assertIsInstance(app.screen, Inspector)
+            self.assertIn("Georgi Gerganov (Library)", self.record_values(app))
             for name in ("relations", "context"):
                 self.assertIn("does not advertise", str(app.screen.query_one("#" + name, Static).content))
                 self.assertNotIn(name, [method for method, _ in self.server.calls])
@@ -408,6 +743,7 @@ class TerminalSocketTests(unittest.IsolatedAsyncioTestCase):
             await self.settle(app, pilot)
             self.assertIsInstance(app.screen, Inspector)
             self.assertIn("Metadata unavailable", str(app.screen.query_one("#inspect-message", Static).content))
+            self.assertIn("outer.py", self.record_values(app))
             self.assertIn("Response too large", str(app.screen.query_one("#metadata", Static).content))
             relations = json.loads(app.screen.query_one("#relations", Static).content.code)
             context = json.loads(app.screen.query_one("#context", Static).content.code)

@@ -20,7 +20,7 @@ for comparison.
 
 We ran the tools as an unprivileged user from 3:02 to 3:07 p.m. local time
 on a live filesystem. The scan started at `/` and included mounted
-subvolumes and `/home` on a different device. We excluded `/proc`, `/sys`,
+subvolumes on different devices. We excluded `/proc`, `/sys`,
 `/dev`, `/run`, `/tmp`, and the private test directory. This time we passed
 the exclusions directly to `Index.scan` using `exclude`.
 
@@ -69,8 +69,7 @@ exited with status 1 after the 56 permission errors.
 
 A separate ncdu export with `-e` reported 478,795,546,852 apparent bytes
 by path. Of the files common to both inventories, 1,161,191 agreed in
-size and block count. The other 24 also differed in `mtime`, and 23 of
-them were under `/home`. Four paths appeared only in Filegnos and three
+size and block count. The other 24 also differed in `mtime`. Four paths appeared only in Filegnos and three
 only in this export.
 
 Changed files accounted for 2,680,724 bytes of the difference in apparent
@@ -197,17 +196,9 @@ projector (0.87 GiB). The remaining 28 containers comprised 12 downloads,
 six working copies, eight cached files and two local vocabularies. Path
 hints supplied the non-store classifications. We did not run inference.
 
-| GGUF architecture | Files | All files (GiB) | Installed weights | Installed (GiB) | Incomplete (GiB) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `gemma3` | 5 | 43.61 | 2 | 14.40 | 14.81 |
-| `qwen35` | 11 | 135.76 | 4 | 50.52 | 3.90 |
-| `qwen3vl` | 1 | 5.72 | 1 | 5.72 | 0 |
-
-Gemma 3 included two Q4_K_M variants, the 12B release (7.59 GiB) and
-Heretic (6.81 GiB), a downloaded copy of each and an unfinished F16 file.
-The `qwen35` architecture included several Qwen3.8 variants and a repaired
-working copy. Two installed tags contained `iq3_xxs` while the GGUF headers
-identified IQ3_S. The report keeps registry tags separate from quantization.
+Some registry tags suggested a different quantization from the one
+recorded in the container header. The report keeps tags separate from
+the measured properties of the indexed file.
 
 ### Tensor bounds
 
@@ -216,36 +207,33 @@ bytes. Thirty-eight layouts passed the range checks, including the two
 vocabularies. Two files ended inside a tensor. Counting only tensors that
 start beyond the end would miss one damaged tensor in each file.
 
-| Download | Actual bytes | Minimum required bytes | Tensors crossing or beyond EOF | Total tensors |
-| --- | ---: | ---: | ---: | ---: |
-| Gemma 3 F16 with a `.partial` suffix | 15,904,800,768 | 24,392,811,136 | 663 | 1,065 |
-| Qwen3.8 27B Heretic Q4_K_M with a regular `.gguf` suffix | 4,189,368,320 | 16,547,400,032 | 714 | 851 |
+Only one of the two incomplete files had a partial-download marker.
+The other had an ordinary format extension. Checking the declared ranges
+caught both cases without relying on filenames.
 
 ### Duplicates, repacked weights and shared storage
 
 The first `models / --compare` pass streamed 234,693,075,316 bytes
 (218.57 GiB) across 22 candidate files in 498.29 seconds, including
 verification. All 19 whole-file SHA-256 values available from the earlier
-independent Gemma and Qwen comparison matched. A second pass checked
+independent comparison matched. A second pass checked
 the headers and refreshed extent evidence in 9.23 seconds. It reused all
 22 hashes. Reading the same saved report took 0.16 seconds.
 
-| Evidence | Pairs | Findings |
-| --- | ---: | --- |
-| Identical file SHA-256 | 4 | Gemma 3 12B, Gemma 3 Heretic, Qwen3.8 27B and Juggernaut XL |
-| Same named tensors with different container hashes | 6 | Three Gemma 4 variants, Huihui, GSQ-RCO and Qwen38 Ara v5 |
-| Same fully shared Btrfs extent map | 3 | The identical pairs for Gemma 3 12B, Qwen3.8 27B and Juggernaut XL |
+| Evidence | Pairs |
+| --- | ---: |
+| Identical file SHA-256 | 4 |
+| Same named tensors with different container hashes | 6 |
+| Same fully shared Btrfs extent map | 3 |
 
 The four identical pairs accounted for **36.67 GiB of extra logical
 bytes**. The three shared pairs overlap that total. The fourth pair lacked
 a matching shared map. The test did not establish how much space deleting
 any file would free.
 
-For GSQ-RCO, the named-tensor comparison recognized a match despite 15
-tensors changing position. Four files identified themselves as Qwen38
-Ara v5. Only one download matched the installed weights. The repaired
-working copy had the same size but different tensor contents. A fourth
-file had 188 trailing bytes and also differed in tensor contents.
+The comparison matched named tensors even when their storage order
+changed. The checks also found different tensor contents in files with
+the same display name and size.
 
 ### Filesystem cross-check
 

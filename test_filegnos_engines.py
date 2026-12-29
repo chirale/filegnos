@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from filegnos import Index
+from filegnos import Index, engines
 from filegnos.core import canonical
 from filegnos.engine_catalog import identify, legacy_candidates
 
@@ -27,6 +27,98 @@ class EngineTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
         return path
+
+    def test_grouped_commands_prioritize_runtimes_across_pages(self):
+        for item in ("a/opencode.exe", "b/unsloth.exe", "c/ollama.exe",
+                     "d/llama-server.exe", "e/llama-cli.exe", "f/ollama.exe"):
+            self.write(item)
+        self.index.scan(self.root)
+        self.assertEqual(self.index.engines(limit=1)[0]["engine"], "opencode")
+
+        def page(offset):
+            return engines.commands(self.index.db, 2, offset, grouped=True)
+
+        rows = page(0) + page(2) + page(4)
+        self.assertEqual([r["engine"] for r in rows],
+                         ["llama.cpp", "llama.cpp", "ollama", "ollama", "unsloth", "opencode"])
+        self.assertEqual([r["role"] for r in rows[:2]], ["cli", "server"])
+        self.assertLess(rows[2]["path"], rows[3]["path"])
+        with self.assertRaises(ValueError):
+            engines.commands(self.index.db, 1, 0, grouped="false")
+
+    def test_package_metadata_is_saved_and_specific_to_the_command(self):
+        program = self.write("cli/bin/opencode.exe")
+        package = self.write("cli/package.json", json.dumps({
+            "name": "@opencode/cli", "version": "2.0.4", "author": {"name": "Example Studio"},
+        }).encode())
+        self.write("wrong/bin/opencode.exe")
+        self.write("wrong/package.json", b'{"name":"unrelated","author":"Someone Else","version":"5"}')
+        self.index.scan(self.root)
+        before = self.index.engines()
+        self.assertNotIn("producer", before[0])
+        self.index.enrich()
+        package.unlink()
+        with patch("os.lstat", side_effect=AssertionError("query read the filesystem")):
+            row, unrelated = self.index.engines()
+            context = self.index.get(program)["engine_context"]
+            for key, value in {"version": "2.0.4", "producer": "Example Studio",
+                               "metadata_path": canonical(package)}.items():
+                self.assertEqual(row[key], value)
+                self.assertEqual(context[key], value)
+                self.assertNotIn(key, unrelated)
+            self.assertIn("package:package.json", row["evidence"])
+        self.index.scan(self.root)
+        self.assertNotIn("producer", self.index.engines()[0])
+
+    def test_declared_python_metadata_includes_version_and_author_names(self):
+        self.write("env/bin/unsloth.exe", b"#!/usr/bin/env python\n")
+        metadata = self.write("env/lib/python3.13/site-packages/unsloth-2026.1.dist-info/METADATA",
+                              b"Name: unsloth\nVersion: 2026.1\nAuthor: Example <private@example.test>\n\nbody text\n")
+        self.write("other/pyproject.toml", b'[project]\nname="mlx-lm"\nversion="1"\n'
+                   b'authors=[{name="Team A"}, {name="Team B"}]\n')
+        self.write("other/MLX_LM.Server.EXE")
+        self.index.scan(self.root)
+        self.index.enrich(limit=2)
+        distribution, project = self.index.engines()
+        self.assertEqual(distribution["producer"], "Example")
+        self.assertEqual(distribution["version"], "2026.1")
+        self.assertNotIn("private@", str(self.index.get(metadata)))
+        self.assertEqual(project["producer"], "Team A, Team B")
+        self.assertEqual(project["version"], "1")
+
+    def test_old_index_promotes_pending_packages_below_explicit_interest(self):
+        self.write("bin/opencode.exe")
+        package = self.write("package.json", b'{"name":"opencode","author":"Studio"}')
+        other = self.write("unrelated.txt", b"other")
+        self.index.scan(self.root)
+        self.index.prioritize(other)
+        with self.index.db:
+            self.index.db.execute("DELETE FROM settings WHERE key='engine_package_priority'")
+            self.index.db.execute("UPDATE nodes SET interest_ns=0 WHERE path=?", (canonical(package),))
+        with Index(self.index.path) as upgraded:
+            upgraded.enrich(limit=1)
+            self.assertEqual(upgraded.get(other)["semantic_status"], "ready")
+            self.assertNotIn("producer", upgraded.engines()[0])
+            upgraded.enrich(limit=1)
+            self.assertEqual(upgraded.engines()[0]["producer"], "Studio")
+
+    def test_old_ready_engine_manifest_gets_one_targeted_refresh(self):
+        self.write("bin/opencode.exe")
+        package = self.write("package.json", b'{"name":"opencode","author":"Studio"}')
+        other = self.write("pyproject.toml", b'[project]\nname="unrelated"')
+        self.index.scan(self.root)
+        self.index.enrich()
+        with self.index.db:
+            self.index.db.execute("DELETE FROM settings WHERE key='engine_package_priority'")
+            self.index.db.execute("""UPDATE nodes SET details=json_remove(details,'$.metadata.producer')
+                                      WHERE path=?""", (canonical(package),))
+        with Index(self.index.path) as upgraded:
+            self.assertEqual(upgraded.get(package)["semantic_status"], "pending")
+            self.assertEqual(upgraded.get(other)["semantic_status"], "ready")
+            self.assertEqual(upgraded.enrich()["processed"], 1)
+            self.assertEqual(upgraded.engines()[0]["producer"], "Studio")
+        with Index(self.index.path) as reopened:
+            self.assertEqual(reopened.enrich()["processed"], 0)
 
     def test_commands_use_exact_names_and_distinguish_application_roles(self):
         names = {

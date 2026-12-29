@@ -8,6 +8,7 @@ Only Python has symbol extraction in this prototype.
 from __future__ import annotations
 
 import ast
+from email.parser import HeaderParser
 import io
 import json
 import mimetypes
@@ -20,8 +21,8 @@ import tokenize
 import tomllib
 
 from .ai import MAX_CONFIG_BYTES, is_manifest, parse_manifest
-from .engine_catalog import is_engine
-from .tensor_layout import read_layout
+from .engine_catalog import is_engine, package_engine
+from .tensor_layout import declares_mlx, read_layout
 
 
 VERSION = 3
@@ -207,6 +208,28 @@ def _dependency(result, name, evidence, ecosystem):
                                     "evidence": evidence})
 
 
+def _publication(project, metadata):
+    """Keep the declared producer and version for known engine packages."""
+    if not package_engine(project.get("name")):
+        return
+    version = project.get("version")
+    if isinstance(version, str) and version.strip() and len(version) <= 128 and version.isprintable():
+        metadata["version"] = version
+    author = (project.get("producer") or project.get("publisher") or project.get("vendor")
+              or project.get("author") or project.get("authors"))
+    authors = author if isinstance(author, list) else [author]
+    names = []
+    for entry in authors[:8]:
+        name = entry.get("name") if isinstance(entry, dict) else entry
+        if isinstance(name, str):
+            # npm author strings may also carry an email address and a URL.
+            name = re.split(r"<|\(https?://", name, maxsplit=1)[0].strip()
+            if name and name.isprintable() and "@" not in name:
+                names.append(name)
+    if names:
+        metadata["producer"] = ", ".join(names)[:256]
+
+
 def _pyproject(data, result):
     value = tomllib.loads(data.decode("utf-8-sig"))
     project = value.get("project", {})
@@ -214,6 +237,7 @@ def _pyproject(data, result):
         raise ValueError("invalid_project_table")
     if isinstance(project.get("name"), str):
         result["metadata"]["project_name"] = project["name"][:256]
+    _publication(project, result["metadata"])
     groups = [("project.dependencies", project.get("dependencies", []))]
     optional = project.get("optional-dependencies", {})
     if isinstance(optional, dict):
@@ -236,6 +260,7 @@ def _json_metadata(name, data, result):
     if name == "package.json":
         if isinstance(value.get("name"), str):
             result["metadata"]["project_name"] = value["name"][:256]
+        _publication(value, result["metadata"])
         for group in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
             dependencies = value.get(group, {})
             if isinstance(dependencies, dict):
@@ -251,7 +276,7 @@ def _json_metadata(name, data, result):
         if "architecture" in result["metadata"] or result["metadata"].get("architectures"):
             result.update(_label("model_configuration", "json", .85, ["json:model_architecture"]))
         # Generic quantization fields and safetensors do not prove MLX compatibility.
-        if value.get("framework") == "mlx" or value.get("format") == "mlx":
+        if declares_mlx(value):
             result["metadata"]["framework_claim"] = "mlx"
             result["evidence"].append("json:explicit_mlx_claim:not_runtime_verified")
         quant = value.get("quantization_config", value.get("quantization"))
@@ -363,6 +388,11 @@ def _safetensors(reader, size, result, prefix=None):
             if not isinstance(entry, dict) or not all(isinstance(k, str) and isinstance(v, str)
                                                      for k, v in entry.items()):
                 raise ValueError("invalid_safetensors_metadata")
+            # Keep the same bounded ModelSpec fields as the layout verifier.
+            for key, field in (("modelspec.title", "model_name"), ("modelspec.architecture", "architecture")):
+                if entry.get(key):
+                    entry[key].encode("utf-8")
+                    result["metadata"][field] = entry[key][:256]
             continue
         if not isinstance(entry, dict):
             raise ValueError("invalid_tensor_descriptor")
@@ -390,7 +420,15 @@ def _safetensors(reader, size, result, prefix=None):
                               role="weights_candidate" if tensors else "metadata_only")
     if incomplete:
         result["evidence"].append("header:tensor_data_past_eof")
-    # Deliberately do not infer MLX from tensor format or quantization.
+    # MLX LM writes {"format": "mlx"} in the Safetensors metadata.
+    # Retain this declaration separately from the format of the container.
+    properties = header.get("__metadata__", {})
+    if declares_mlx(properties):
+        result["metadata"]["framework_claim"] = "mlx"
+        result["evidence"].append("header:explicit_mlx_claim:not_runtime_verified")
+    elif properties.get("framework") or properties.get("format"):
+        # A declaration on this file takes precedence over a sibling config.
+        result["metadata"]["other_framework_declared"] = True
 
 
 def _pth(reader, prefix, size, result):
@@ -460,6 +498,16 @@ def enrich_file(path: str, max_bytes: int = 262144, *, safetensors_alias=None, o
             if suffix != ".safetensors":
                 result["metadata"]["download_status"] = "incomplete"
                 result["evidence"].append("filename:partial_download")
+        elif (name == "metadata" and item.parent.name.lower().endswith(".dist-info")
+              and package_engine(item.parent.name.partition("-")[0])):
+            if opened.st_size > max_bytes:
+                raise _BudgetExceeded("complete_parse_exceeds_budget")
+            headers = HeaderParser().parsestr(reader.exact(opened.st_size).decode("utf-8-sig"))
+            if package_engine(headers.get("Name")):
+                result["metadata"].update(parser="python-dist-info", project_name=headers["Name"])
+                _publication({"name": headers["Name"], "version": headers.get("Version"),
+                              "author": headers.get("Author")},
+                             result["metadata"])
         elif (suffix in {".py", ".pyi"} or name in {"pyproject.toml", "package.json", "config.json"}
               or is_manifest(item)):
             if opened.st_size > max_bytes:
