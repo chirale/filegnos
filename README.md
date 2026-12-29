@@ -4,7 +4,7 @@ Filegnos builds a local, reusable index of files, projects, and model stores.
 Query it from a terminal or let a local tool or AI agent ask for a small map
 of a directory before deciding which files to open.
 
-**Python 3.11+ · Standard library at runtime · SQLite · Works offline**
+**Python 3.11+ · Standard-library core · SQLite · Works offline · Optional Textual TUI**
 
 ## Why Filegnos exists
 
@@ -57,6 +57,19 @@ contains paths, symbols, and selected metadata.
 To install the `filegnos` command, run `python -m pip install .`. The build
 uses [setuptools](pyproject.toml). Running from a checkout requires no install.
 
+For the [terminal atlas](docs/tui.md), install `python -m pip install ".[tui]"`,
+start `python -m filegnos serve`, and run `filegnos-tui` in a second terminal.
+It offers a directory tree, category area map, structured search, engine
+register and an English offline encyclopedia with grayscale PNG portraits,
+automatic terminal graphics detection and Unicode fallback.
+Use `filegnos-tui --offline` to open the library without a running service.
+The library opens on the project README. Its six photo-based portraits have
+contextual captions and separate [image credits](docs/portrait-artwork.md).
+Use `--images unicode` to skip graphics detection. Native PNG display requires
+Python 3.12+ and a compatible terminal; Python 3.11 uses the Unicode rendition.
+The interface accesses the index exclusively through the socket API; its
+stdlib `filegnos_client` package can be reused by other clients.
+
 ## Choose a query
 
 | Question | Command |
@@ -69,6 +82,7 @@ uses [setuptools](pyproject.toml). Running from a checkout requires no install.
 | Which models are installed, cached, or partly downloaded? | `python -m filegnos models` |
 | Which inference engines and related commands appear in the index? | `python -m filegnos engines` |
 | How do I navigate the saved directory tree? | `python -m filegnos browse .` |
+| How do I open the terminal atlas and encyclopedia? | `filegnos-tui` (with the `tui` extra installed) |
 
 Queries read the saved inventory. After editing `filegnos/core.py`, run
 `python -m filegnos scan . --changed ./filegnos/core.py` to refresh its
@@ -129,6 +143,9 @@ an agent finish a task.
 
 ## License
 
-Filegnos is distributed under the [Apache License 2.0](LICENSE).
+Filegnos software is distributed under the [Apache License 2.0](LICENSE).
 See [NOTICE](NOTICE) and the [original MIT notice](licenses/MIT-SMOA.txt)
-for attribution.
+for attribution. The encyclopedia's photo adaptations retain their separate
+[CC BY and CC0 source rights](filegnos_tui/content/portraits/SOURCES.md).
+The optional TUI installs separately licensed dependencies, including the
+LGPL renderer described in [dependency notices](licenses/DEPENDENCIES.txt).

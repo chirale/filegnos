@@ -23,7 +23,8 @@ _PROGRAMS = {
     "mlx_lm.generate": ("mlx_lm", "cli"),
     "mlx_lm.server": ("mlx_lm", "server"),
     "mlx_lm.server_v2": ("mlx_lm", "server"),
-    "splash": ("splash", "unclassified"),
+    # Inco's local Apple-silicon runtime: https://github.com/incoai/splash
+    "splash": ("splash", "cli"),
 }
 PROGRAM_NAMES = tuple(_PROGRAMS)
 FILENAMES = tuple(name + suffix for name in PROGRAM_NAMES for suffix in ("", ".exe"))

@@ -42,7 +42,7 @@ class EngineScanTests(unittest.TestCase):
         with patch("os.scandir", side_effect=AssertionError("unexpected walk")), \
                 patch("io.open", side_effect=AssertionError("unexpected read")):
             folders = [path.parent, path.parent, self.base / "other"]
-            self.assertEqual(list(command_directories(folders)), [path.parent])
+            self.assertEqual(list(command_directories(folders)), [path.parent, self.base / "other"])
 
     @unittest.skipUnless(os.name == "posix", "POSIX symlinks")
     def test_literal_launch_links_must_point_to_known_commands(self):

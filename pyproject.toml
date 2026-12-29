@@ -8,8 +8,10 @@ version = "0.2.0"
 description = "Persistent semantic filesystem index with incremental analysis, terminal navigation, and a local Unix socket API"
 readme = "README.md"
 requires-python = ">=3.11"
-license = "Apache-2.0"
-license-files = ["LICENSE", "NOTICE", "licenses/*.txt"]
+# Distribution-wide expression: Filegnos code, retained SMoA notice and bundled
+# photograph rights. Optional dependencies are installed separately.
+license = "Apache-2.0 AND MIT AND CC-BY-2.0 AND CC-BY-3.0 AND CC0-1.0"
+license-files = ["LICENSE", "NOTICE", "licenses/*.txt", "filegnos_tui/content/portraits/SOURCES.md"]
 dependencies = []
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -21,10 +23,25 @@ classifiers = [
 
 [project.scripts]
 filegnos = "filegnos.cli:main"
+filegnos-tui = "filegnos_tui.__main__:main"
+
+[project.optional-dependencies]
+tui = [
+    "textual>=8.2,<9",
+    "Pillow>=11,<14",
+    "textual-image>=0.14.4,<0.15; python_version >= '3.12'",
+]
 
 [project.urls]
 Repository = "https://github.com/chirale/filegnos"
 Issues = "https://github.com/chirale/filegnos/issues"
 
 [tool.setuptools]
-packages = ["filegnos"]
+packages = ["filegnos", "filegnos_client", "filegnos_tui"]
+include-package-data = false
+
+[tool.setuptools.package-data]
+filegnos_tui = ["*.tcss", "content/*.json", "content/**/*.md", "content/portraits/*.txt", "content/portraits/*.png"]
+
+[tool.setuptools.exclude-package-data]
+filegnos_tui = ["content/portraits/*-original.*", "content/portraits/turing.png"]

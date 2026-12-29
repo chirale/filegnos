@@ -1,0 +1,200 @@
+{
+  "schema_version": 1,
+  "acquired_at": "2026-12-29",
+  "original_archive": {
+    "location": "~/Documents/filegnos-original",
+    "bundled": false,
+    "note": "The six active source records identify photographs archived outside the checkout. The Turing 1951 photograph and adaptation are excluded pending rights clarification; their review record is preserved in ~/Documents/filegnos-original/review-pending/turing-review.json."
+  },
+  "provenance_note": "Rights and credit information supplied in immagini-pubbliche-filegnos.md and the linked source records; this registry preserves those declarations, not an independent rights-chain determination.",
+  "sources": {
+    "hinton": {
+      "person": "Geoffrey Hinton",
+      "original_file": "hinton-original.jpg",
+      "derivative_file": "hinton.png",
+      "caption": "Geoffrey Hinton at Collision, Toronto, 2023.",
+      "title": "RCZ_1307",
+      "commons_title": "Geoffrey Hinton - Collision 2023 - Centre Stage RCZ 1307 (cropped)",
+      "date": "2023-06-28",
+      "author": "Ramsey Cardy / Collision via Sportsfile",
+      "copyright_notice": "©SPORTSFILE",
+      "rights_status": "cc-by",
+      "license_name": "Creative Commons Attribution 2.0 Generic (CC BY 2.0)",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source_links": [
+        {
+          "label": "Wikimedia Commons file and license",
+          "url": "https://commons.wikimedia.org/wiki/File:Geoffrey_Hinton_-_Collision_2023_-_Centre_Stage_RCZ_1307_(cropped).jpg"
+        },
+        {
+          "label": "Collision on Flickr",
+          "url": "https://www.flickr.com/photos/collisionconf/53008235332/"
+        }
+      ],
+      "source_edits": "The Commons source was cropped by PascalHD in 2023, then rotated and recropped by WikiPedant in 2024.",
+      "changes": "AI-assisted pixel-art adaptation, square crop, grayscale conversion, ordered dithering and background simplification for Filegnos.",
+      "original_dimensions": [
+        1807,
+        2409
+      ],
+      "original_bytes": 959363,
+      "original_sha256": "994686b809e6655836b89107572ea5bd6504d9e001bd5d8e429d6a55ef79ea9e"
+    },
+    "mccarthy": {
+      "person": "John McCarthy",
+      "original_file": "mccarthy-original.jpg",
+      "derivative_file": "mccarthy.png",
+      "caption": "John McCarthy discussing LISP at Stanford, 2006.",
+      "title": "Professor \"Uncle John\" McCarthy discusses LISP",
+      "commons_title": "John McCarthy (computer scientist) Stanford 2006 (272020300)",
+      "date": "2006-05-13",
+      "author": "null0 / Roland Dobbins",
+      "copyright_notice": "",
+      "rights_status": "cc-by",
+      "license_name": "Creative Commons Attribution 2.0 Generic (CC BY 2.0)",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source_links": [
+        {
+          "label": "Wikimedia Commons file and license",
+          "url": "https://commons.wikimedia.org/wiki/File:John_McCarthy_(computer_scientist)_Stanford_2006_(272020300).jpg"
+        },
+        {
+          "label": "null0 on Flickr",
+          "url": "https://www.flickr.com/photos/null0/272020300/"
+        }
+      ],
+      "source_edits": "The acquired source file was not locally altered; Flickr's license was reviewed on Commons by FlickreviewR 2 on 27 January 2018.",
+      "changes": "AI-assisted pixel-art adaptation, square crop, grayscale conversion, ordered dithering and background simplification for Filegnos.",
+      "original_dimensions": [
+        3504,
+        2332
+      ],
+      "original_bytes": 6165384,
+      "original_sha256": "dcd36dd3492b465415bf01c75d5db9d01cfb00630fda87a15f62669fd2faccd1"
+    },
+    "lecun": {
+      "person": "Yann LeCun",
+      "original_file": "lecun-original.jpg",
+      "derivative_file": "lecun.png",
+      "caption": "Yann LeCun at EPFL, 2018.",
+      "title": "By Yann LeCun, VP & Chief AI Scientist, Facebook",
+      "album": "Self-supervised learning: could machines learn like humans?",
+      "date": "2018-10-05",
+      "author": "EPFL - Alain Herzog",
+      "copyright_notice": "EPFL - Alain Herzog",
+      "rights_status": "cc0",
+      "license_name": "CC0 1.0 Universal Public Domain Dedication",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_links": [
+        {
+          "label": "EPFL image and CC0 declaration",
+          "url": "https://mediatheque.epfl.ch/en/media/d871a5f3-78b5-48dd-8a2a-91529d546495/"
+        },
+        {
+          "label": "EPFL source image",
+          "url": "https://mediatheque.epfl.ch/media/filer_public/64/7f/647f4e92-c4eb-428f-b2db-ed75dd245282/0c0b4urw63r3rntqlq4b_img_7801_dxo.jpg"
+        }
+      ],
+      "source_edits": "No edits were made to the acquired source file.",
+      "source_notes": "The EPFL record identifies Alain Herzog in its copyright field and explicitly declares CC0 Licence for this image. The credit is retained for provenance; it does not add an attribution condition to CC0.",
+      "changes": "AI-assisted pixel-art adaptation, square crop, grayscale conversion, ordered dithering and background simplification for Filegnos.",
+      "original_dimensions": [
+        5881,
+        3921
+      ],
+      "original_bytes": 7950611,
+      "original_sha256": "c4dd73df7633cf7e6af0ed84ad767d282402c63a26d7666121f1fc63f9dd564e"
+    },
+    "bengio": {
+      "person": "Yoshua Bengio",
+      "original_file": "bengio-original.jpg",
+      "derivative_file": "bengio.png",
+      "caption": "Yoshua Bengio in Berlin, 2026.",
+      "title": "Yoshua Bengio at Berlin Science Week 2026",
+      "date": "2026-11-06",
+      "author": "Emilie Mennesson",
+      "copyright_notice": "",
+      "rights_status": "cc0",
+      "license_name": "CC0 1.0 Universal Public Domain Dedication",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_links": [
+        {
+          "label": "Wikimedia Commons image and CC0 declaration",
+          "url": "https://commons.wikimedia.org/wiki/File:Yoshua_Bengio_at_Berlin_Science_Week_2026.jpg"
+        }
+      ],
+      "source_edits": "No edits were made to the acquired source file.",
+      "source_notes": "The Commons description calls the event Berlin Science Week; its source field calls it Berlin Digital Summit in November 2026. This registry preserves the discrepancy without inferring which is correct. The file was uploaded on 8 December 2026.",
+      "changes": "AI-assisted pixel-art adaptation, square crop, grayscale conversion, ordered dithering and background simplification for Filegnos.",
+      "original_dimensions": [
+        4672,
+        4672
+      ],
+      "original_bytes": 5005023,
+      "original_sha256": "d16ead0e1ce529bd5cc6243e8952482d9fccbb536c8b1a9e57263452648049b0"
+    },
+    "fei": {
+      "person": "Fei-Fei Li",
+      "original_file": "fei-original.jpg",
+      "derivative_file": "fei.png",
+      "caption": "Fei-Fei Li at AI for Good, 2017.",
+      "title": "AI for GOOD Global Summit",
+      "date": "2017-06-08",
+      "author": "ITU Pictures",
+      "copyright_notice": "© ITU/R.Farrell",
+      "rights_status": "cc-by",
+      "license_name": "Creative Commons Attribution 2.0 Generic (CC BY 2.0)",
+      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+      "source_links": [
+        {
+          "label": "Wikimedia Commons crop and license",
+          "url": "https://commons.wikimedia.org/wiki/File:Fei-Fei_Li_at_AI_for_Good_2017.jpg"
+        },
+        {
+          "label": "ITU Pictures on Flickr",
+          "url": "https://www.flickr.com/photos/itupictures/35011409612/"
+        }
+      ],
+      "source_edits": "The Commons source includes the crop by AT dated 21 May 2021. Its Flickr license was reviewed by Leoboudv on 3 June 2018.",
+      "changes": "AI-assisted pixel-art adaptation, square crop, grayscale conversion, ordered dithering and background simplification for Filegnos.",
+      "original_dimensions": [
+        909,
+        1350
+      ],
+      "original_bytes": 221053,
+      "original_sha256": "462704e2846a40cc5002020250a755a4c9215a2979acbf738c85f3d65f91772e",
+      "commons_title": "Fei-Fei Li at AI for Good 2017"
+    },
+    "sanfilippo": {
+      "person": "Salvatore Sanfilippo",
+      "original_file": "sanfilippo-original.png",
+      "derivative_file": "sanfilippo.png",
+      "caption": "Salvatore Sanfilippo speaking in 2015.",
+      "title": "Salvatore Sanfilippo",
+      "date": "2015-07-02",
+      "author": "dotconferences",
+      "copyright_notice": "",
+      "rights_status": "cc-by",
+      "license_name": "Creative Commons Attribution 3.0 Unported (CC BY 3.0)",
+      "license_url": "https://creativecommons.org/licenses/by/3.0/",
+      "source_links": [
+        {
+          "label": "Wikimedia Commons still and license",
+          "url": "https://commons.wikimedia.org/wiki/File:Salvatore_Sanfilippo.png"
+        },
+        {
+          "label": "Source conference video",
+          "url": "https://www.youtube.com/watch?v=GRuFG7QVvCY"
+        }
+      ],
+      "source_edits": "The acquired PNG was already a still extracted and published on Commons. Only this image was downloaded; no video or audio was acquired. The image's CC BY 3.0 license was reviewed by Yann on 24 September 2025.",
+      "changes": "AI-assisted pixel-art adaptation, square crop, grayscale conversion, ordered dithering and background simplification for Filegnos.",
+      "original_dimensions": [
+        544,
+        763
+      ],
+      "original_bytes": 456455,
+      "original_sha256": "46d632dc12b9685cd0ab2c004c8acd40ca575f36a211457e3f8b69e1648c536f"
+    }
+  }
+}

@@ -1,0 +1,354 @@
+[
+  {
+    "id": "engines/llama-cpp",
+    "title": "llama.cpp",
+    "section": "Engines",
+    "summary": "Small native tools, a broad community.",
+    "related": [
+      "people/georgi-gerganov",
+      "concepts/gguf",
+      "concepts/quantization"
+    ],
+    "file": "engines/llama-cpp.md"
+  },
+  {
+    "id": "engines/ollama",
+    "title": "Ollama",
+    "section": "Engines",
+    "summary": "A model manager and a local serving front door.",
+    "portrait": "ollama",
+    "related": [
+      "concepts/inference",
+      "engines/llama-cpp"
+    ],
+    "file": "engines/ollama.md",
+    "portrait_caption": "Local model serving."
+  },
+  {
+    "id": "engines/vllm",
+    "title": "vLLM",
+    "section": "Engines",
+    "summary": "Serving many requests makes memory a scheduling problem.",
+    "portrait": "lab",
+    "related": [
+      "concepts/kv-cache",
+      "concepts/inference"
+    ],
+    "file": "engines/vllm.md",
+    "portrait_caption": "A research workstation."
+  },
+  {
+    "id": "engines/mlx-lm",
+    "title": "MLX LM",
+    "section": "Engines",
+    "summary": "Language-model tools built on Apple's MLX framework.",
+    "portrait": "lab",
+    "related": [
+      "engines/omlx",
+      "concepts/inference",
+      "concepts/quantization"
+    ],
+    "file": "engines/mlx-lm.md",
+    "portrait_caption": "A research workstation."
+  },
+  {
+    "id": "engines/unsloth",
+    "title": "Unsloth",
+    "section": "Engines",
+    "summary": "Fine-tuning and inference tools from two brothers.",
+    "portrait": "han",
+    "related": [
+      "concepts/inference",
+      "concepts/quantization"
+    ],
+    "file": "engines/unsloth.md",
+    "portrait_caption": "Collaborative model development."
+  },
+  {
+    "id": "engines/dwarfstar",
+    "title": "DwarfStar / ds4",
+    "section": "Engines",
+    "summary": "A native inference engine by antirez.",
+    "portrait": "sanfilippo",
+    "related": [
+      "people/salvatore-sanfilippo",
+      "concepts/kv-cache",
+      "concepts/gguf"
+    ],
+    "file": "engines/dwarfstar.md"
+  },
+  {
+    "id": "engines/omlx",
+    "title": "oMLX",
+    "section": "Engines",
+    "summary": "MLX-based serving with batching and cache management.",
+    "portrait": "jun",
+    "related": [
+      "engines/mlx-lm",
+      "concepts/kv-cache"
+    ],
+    "file": "engines/omlx.md",
+    "portrait_caption": "Local inference on a workstation."
+  },
+  {
+    "id": "engines/opencode",
+    "title": "OpenCode",
+    "section": "Engines",
+    "summary": "A coding-agent client, not an inference engine.",
+    "portrait": "terminal",
+    "related": [
+      "concepts/inference",
+      "engines/dwarfstar"
+    ],
+    "file": "engines/opencode.md",
+    "portrait_caption": "A computing terminal."
+  },
+  {
+    "id": "engines/splash",
+    "title": "Splash",
+    "section": "Engines",
+    "summary": "Local Apple silicon inference from Inco AI.",
+    "portrait": "lab",
+    "related": [
+      "concepts/inference",
+      "concepts/kv-cache",
+      "concepts/evidence"
+    ],
+    "file": "engines/splash.md",
+    "portrait_caption": "Local inference research."
+  },
+  {
+    "id": "people/geoffrey-hinton",
+    "title": "Geoffrey Hinton",
+    "section": "People",
+    "summary": "Learning useful representations from examples.",
+    "portrait": "hinton",
+    "related": [
+      "people/yann-lecun",
+      "people/yoshua-bengio",
+      "concepts/neural-networks"
+    ],
+    "file": "people/geoffrey-hinton.md"
+  },
+  {
+    "id": "people/alan-turing",
+    "title": "Alan Turing",
+    "section": "People",
+    "summary": "An operational question about machine intelligence.",
+    "portrait": "turing",
+    "related": [
+      "concepts/timeline",
+      "people/john-mccarthy"
+    ],
+    "file": "people/alan-turing.md"
+  },
+  {
+    "id": "people/john-mccarthy",
+    "title": "John McCarthy",
+    "section": "People",
+    "summary": "Giving a field a name and a programming language.",
+    "portrait": "mccarthy",
+    "related": [
+      "concepts/timeline",
+      "people/alan-turing"
+    ],
+    "file": "people/john-mccarthy.md"
+  },
+  {
+    "id": "people/yann-lecun",
+    "title": "Yann LeCun",
+    "section": "People",
+    "summary": "Learning visual features, from pixels to recognition.",
+    "portrait": "lecun",
+    "related": [
+      "people/geoffrey-hinton",
+      "people/fei-fei-li",
+      "concepts/neural-networks"
+    ],
+    "file": "people/yann-lecun.md"
+  },
+  {
+    "id": "people/yoshua-bengio",
+    "title": "Yoshua Bengio",
+    "section": "People",
+    "summary": "Learning language representations and alignments.",
+    "portrait": "bengio",
+    "related": [
+      "concepts/attention",
+      "concepts/embeddings",
+      "people/geoffrey-hinton"
+    ],
+    "file": "people/yoshua-bengio.md"
+  },
+  {
+    "id": "people/fei-fei-li",
+    "title": "Fei-Fei Li",
+    "section": "People",
+    "summary": "Making visual recognition a measurable challenge.",
+    "portrait": "fei",
+    "related": [
+      "people/yann-lecun",
+      "concepts/timeline"
+    ],
+    "file": "people/fei-fei-li.md"
+  },
+  {
+    "id": "people/georgi-gerganov",
+    "title": "Georgi Gerganov",
+    "section": "People",
+    "summary": "Bringing native inference tools to ordinary machines.",
+    "related": [
+      "engines/llama-cpp",
+      "concepts/quantization"
+    ],
+    "file": "people/georgi-gerganov.md"
+  },
+  {
+    "id": "people/salvatore-sanfilippo",
+    "title": "Salvatore Sanfilippo",
+    "section": "People",
+    "summary": "A systems programmer's approach to local inference.",
+    "portrait": "sanfilippo",
+    "related": [
+      "engines/dwarfstar",
+      "concepts/kv-cache"
+    ],
+    "file": "people/salvatore-sanfilippo.md"
+  },
+  {
+    "id": "concepts/transformers",
+    "title": "Transformers",
+    "section": "Concepts",
+    "summary": "Attention connects positions; layers build representations.",
+    "portrait": "transformer",
+    "related": [
+      "concepts/attention",
+      "concepts/kv-cache",
+      "concepts/embeddings"
+    ],
+    "file": "concepts/transformers.md",
+    "portrait_caption": "An attention network."
+  },
+  {
+    "id": "concepts/attention",
+    "title": "Attention",
+    "section": "Concepts",
+    "summary": "Choose which representations to combine.",
+    "portrait": "transformer",
+    "related": [
+      "concepts/transformers",
+      "people/yoshua-bengio"
+    ],
+    "file": "concepts/attention.md",
+    "portrait_caption": "An attention network."
+  },
+  {
+    "id": "concepts/inference",
+    "title": "Inference and training",
+    "section": "Concepts",
+    "summary": "Using learned parameters is different from learning them.",
+    "portrait": "terminal",
+    "related": [
+      "concepts/neural-networks",
+      "concepts/kv-cache",
+      "engines/vllm"
+    ],
+    "file": "concepts/inference.md",
+    "portrait_caption": "A computing terminal."
+  },
+  {
+    "id": "concepts/quantization",
+    "title": "Quantization",
+    "section": "Concepts",
+    "summary": "Spend fewer bits, then measure the consequences.",
+    "portrait": "tensor",
+    "related": [
+      "concepts/gguf",
+      "engines/llama-cpp"
+    ],
+    "file": "concepts/quantization.md",
+    "portrait_caption": "Tensor data."
+  },
+  {
+    "id": "concepts/kv-cache",
+    "title": "The KV cache",
+    "section": "Concepts",
+    "summary": "Remember previous attention work while generating.",
+    "portrait": "tensor",
+    "related": [
+      "concepts/attention",
+      "engines/vllm",
+      "engines/omlx"
+    ],
+    "file": "concepts/kv-cache.md",
+    "portrait_caption": "Tensor data."
+  },
+  {
+    "id": "concepts/embeddings",
+    "title": "Embeddings",
+    "section": "Concepts",
+    "summary": "Represent an item as a vector learned for a task.",
+    "portrait": "tensor",
+    "related": [
+      "people/yoshua-bengio",
+      "concepts/transformers"
+    ],
+    "file": "concepts/embeddings.md",
+    "portrait_caption": "Tensor data."
+  },
+  {
+    "id": "concepts/gguf",
+    "title": "GGUF and Safetensors",
+    "section": "Concepts",
+    "summary": "Containers describe tensors; engines interpret models.",
+    "portrait": "tensor",
+    "related": [
+      "concepts/quantization",
+      "concepts/evidence"
+    ],
+    "file": "concepts/gguf.md",
+    "portrait_caption": "Tensor data."
+  },
+  {
+    "id": "concepts/neural-networks",
+    "title": "Neural networks",
+    "section": "Concepts",
+    "summary": "Layers of learned transformations.",
+    "portrait": "transformer",
+    "related": [
+      "people/geoffrey-hinton",
+      "people/yann-lecun",
+      "concepts/inference"
+    ],
+    "file": "concepts/neural-networks.md",
+    "portrait_caption": "An attention network."
+  },
+  {
+    "id": "concepts/timeline",
+    "title": "A short AI timeline",
+    "section": "Concepts",
+    "summary": "Milestones, not a single straight road.",
+    "portrait": "terminal",
+    "related": [
+      "people/alan-turing",
+      "people/john-mccarthy",
+      "people/fei-fei-li",
+      "concepts/transformers"
+    ],
+    "file": "concepts/timeline.md",
+    "portrait_caption": "A computing terminal."
+  },
+  {
+    "id": "concepts/evidence",
+    "title": "Reading the evidence",
+    "section": "Concepts",
+    "summary": "An inventory is a record of observations.",
+    "portrait": "terminal",
+    "related": [
+      "engines/splash",
+      "concepts/gguf"
+    ],
+    "file": "concepts/evidence.md",
+    "portrait_caption": "A computing terminal."
+  }
+]

@@ -38,7 +38,7 @@ class EngineTests(unittest.TestCase):
             "omlx": ("omlx", "server"),
             "unsloth": ("unsloth", "server"),
             "opencode": ("opencode", "client"),
-            "splash": ("splash", "unclassified"),
+            "splash": ("splash", "cli"),
             "llama-server": ("llama.cpp", "server"),
             "mlx_lm.server_v2": ("mlx_lm", "server"),
             "mlx_lm.chat": ("mlx_lm", "cli"),
@@ -50,7 +50,8 @@ class EngineTests(unittest.TestCase):
             expected[canonical(path)] = identity
         extra = self.write("elsewhere/MLX_LM.Server.EXE")
         expected[canonical(extra)] = ("mlx_lm", "server")
-        for name in ("ds4-server-old", "omlx.bak", "mlx_lm.other", "llama-server.exe.old"):
+        for name in ("ds4-server-old", "omlx.bak", "mlx_lm.other", "llama-server.exe.old",
+                     "splash-old", "splash.py", "splash.exe.old"):
             self.write(name).chmod(0o755)
             self.assertIsNone(identify(name))
         self.write("ollama/helper").chmod(0o755)
@@ -134,6 +135,31 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(upgraded.get(stale_match)["category"], "program")
             self.assertEqual(upgraded.get(source), unrelated)
             self.assertEqual(upgraded.status(), before)
+
+    def test_splash_catalog_upgrade_reclassifies_saved_evidence_without_file_access(self):
+        splash = self.write("splash.exe")
+        unrelated = self.write("ordinary.exe")
+        with patch("filegnos.semantic.is_engine", return_value=False):
+            self.index.scan(self.root)
+            self.index.enrich()
+        self.assertEqual(self.index.get(splash)["category"], "program")
+        with self.index.db:
+            self.index.db.execute("UPDATE settings SET value='1' WHERE key='engine_catalog_version'")
+        before = self.index.status()
+        ordinary = self.index.get(unrelated)
+        splash.unlink()
+        with Index(self.index.path, read_only=True) as reader:
+            self.assertEqual(reader.engines()[0]["role"], "cli")
+            self.assertEqual(reader.get(splash)["category"], "program")
+        with patch("filegnos.core.enrich_file", side_effect=AssertionError("unexpected extraction")):
+            with Index(self.index.path) as upgraded:
+                self.assertEqual(upgraded.get(splash)["category"], "inference_engine_candidate")
+                self.assertEqual(upgraded.get(splash)["semantic_status"], "ready")
+                self.assertEqual(upgraded.engines()[0]["runtime_compatibility"], "unknown")
+                self.assertEqual(upgraded.get(unrelated), ordinary)
+                self.assertEqual(upgraded.status(), before)
+                self.assertEqual(upgraded.db.execute(
+                    "SELECT value FROM settings WHERE key='engine_catalog_version'").fetchone()[0], "2")
 
     def test_installations_and_libraries_remain_distinct_from_programs(self):
         ollama = self.write("usr/bin/ollama")

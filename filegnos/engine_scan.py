@@ -35,10 +35,10 @@ def installation_directories(home, path_entries):
 def command_directories(folders):
     """Suggest scan roots by checking literal command paths in supplied folders.
 
-    Follow launch links only to recognized names. An ambiguous command such
-    as splash is insufficient evidence to suggest indexing its directory.
+    Follow launch links only to recognized command names. These are discovery
+    candidates; neither a filename nor a link verifies the installed runtime.
     """
-    names = tuple(name for name in PROGRAM_NAMES if name != "splash")
+    names = PROGRAM_NAMES
     seen = set()
     for folder in dict.fromkeys(map(Path, folders)):
         for name in names:

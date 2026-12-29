@@ -1,0 +1,28 @@
+Bundled encyclopedia artwork
+
+Filegnos-authored code, documentation and text illustrations use Apache-2.0.
+Any copyrightable Filegnos contributions to the photo adaptations use that
+license too; the underlying photographs retain the following source rights:
+
+CC-BY-2.0: hinton.png, mccarthy.png, fei.png
+CC-BY-3.0: sanfilippo.png
+CC0-1.0: lecun.png, bengio.png (source photographs' public-domain dedication)
+
+The full per-image titles, authors, copyright notices, license links and
+adaptation details are in filegnos_tui/content/portraits/SOURCES.md and
+filegnos_tui/content/portrait-sources.json. Preserve the relevant records with
+the images when redistributing them separately. No Turing or Gerganov PNG is
+included. The CC0 records do not claim that an adaptation has no new rights.
+
+The CC license text copies were retrieved on 2026-12-29 from the SPDX license
+list data repository, which identifies these exact license versions:
+https://github.com/spdx/license-list-data/blob/main/text/CC-BY-2.0.txt
+https://github.com/spdx/license-list-data/blob/main/text/CC-BY-3.0.txt
+https://github.com/spdx/license-list-data/blob/main/text/CC0-1.0.txt
+
+Canonical license terms:
+https://creativecommons.org/licenses/by/2.0/legalcode
+https://creativecommons.org/licenses/by/3.0/legalcode
+https://creativecommons.org/publicdomain/zero/1.0/legalcode
+
+This notice identifies the applicable terms; it does not change them.

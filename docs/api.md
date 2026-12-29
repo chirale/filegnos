@@ -13,6 +13,11 @@ need different access. Processes running under the same account share access.
 
 ## Start the server
 
+The optional [terminal atlas](tui.md) is a complete example of a separate
+read-only socket client. Its reusable `filegnos_client.Client` package has no
+server imports or third-party dependencies and returns decoded RPC results
+with typed transport, protocol and remote exceptions.
+
 From the repository root, use Python 3.11 or later to index the checkout and
 start the server. Leave this terminal open.
 

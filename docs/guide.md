@@ -341,8 +341,9 @@ python -m filegnos find --category inference_engine_candidate --limit 20
 
 `engines` returns one row per recognized path, including related programs.
 For example, `ds4-server`, `ds4`, and `ds4-agent` belong to DwarfStar and have
-the roles `server`, `cli`, and `agent`. OpenCode is a client. A command named
-`splash` remains unclassified. The category filter in `find` returns full
+the roles `server`, `cli`, and `agent`. OpenCode is a client. `splash` is the
+CLI candidate for [Inco's Apple-silicon runtime](https://github.com/incoai/splash).
+A name match does not verify a particular installation. The category filter in `find` returns full
 nodes for engine candidates only.
 
 An application using the [engines API](api.md#list-engine-candidates) can

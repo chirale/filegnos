@@ -1,0 +1,61 @@
+{
+  "generator": "Built-in image_gen",
+  "mode": "Photo-based style-transfer edit with referenced_image_paths; no CLI fallback",
+  "notes": "Original photographs preserved byte-for-byte in ~/Documents/filegnos-original, outside the checkout and package. Source rights and attribution are recorded separately in portrait-sources.json and portraits/SOURCES.md. Display converts adapted PNGs to neutral L grayscale. The Turing adaptation and its prompt are archived under review-pending outside the checkout and are excluded from distribution.",
+  "assets": [
+    {
+      "name": "hinton",
+      "file": "content/portraits/hinton.png",
+      "source_file": "~/Documents/filegnos-original/hinton-original.jpg",
+      "source_sha256": "994686b809e6655836b89107572ea5bd6504d9e001bd5d8e429d6a55ef79ea9e",
+      "source_rights_record": "portrait-sources.json#/sources/hinton",
+      "prompt": "Use case: style-transfer. Edit the attached photograph into a square grayscale pixel-art portrait for the Filegnos offline encyclopedia. The photograph is the source of the person's actual identity and appearance: preserve facial geometry, age, distinctive hair, expression, pose and clothing, not an invented substitute. Art direction: early-1990s newspaper illustration reminiscent of the grayscale newspaper in SimCity 2000, crisp stepped pixel clusters at a logical 192x192 resolution, restrained ordered dithering and halftone shadow patterns, sixteen neutral gray tones from black ink to white paper, strictly R=G=B with no warm/cool tint. Crop to a square head-and-shoulders composition; keep all existing hair and chin with a small clear margin. Simplify the original background to plain light neutral paper. Retain the source's orientation. Do not beautify, caricature, change the expression, remove identifying glasses or invent extra people. No typography, letters, labels, frame, game UI, logos or watermark. This is a stylistic adaptation of this specific supplied photo. One portrait only. Geoffrey Hinton at Collision 2023: preserve the swept-back gray hair, long face, subtle speaking expression, checked collared shirt and small headset microphone visible in the source.",
+      "tool_output_file": "exec-8e277a29-ebdb-4353-9c98-ed6867db9821.png"
+    },
+    {
+      "name": "mccarthy",
+      "file": "content/portraits/mccarthy.png",
+      "source_file": "~/Documents/filegnos-original/mccarthy-original.jpg",
+      "source_sha256": "dcd36dd3492b465415bf01c75d5db9d01cfb00630fda87a15f62669fd2faccd1",
+      "source_rights_record": "portrait-sources.json#/sources/mccarthy",
+      "prompt": "Use case: style-transfer. Edit the attached photograph into a square grayscale pixel-art portrait for the Filegnos offline encyclopedia. The photograph is the source of the person's actual identity and appearance: preserve facial geometry, age, distinctive hair, expression, pose and clothing, not an invented substitute. Art direction: early-1990s newspaper illustration reminiscent of the grayscale newspaper in SimCity 2000, crisp stepped pixel clusters at a logical 192x192 resolution, restrained ordered dithering and halftone shadow patterns, sixteen neutral gray tones from black ink to white paper, strictly R=G=B with no warm/cool tint. Crop to a square head-and-shoulders composition; keep all existing hair and chin with a small clear margin. Simplify the original background to plain light neutral paper. Retain the source's orientation. Do not beautify, caricature, change the expression, remove identifying glasses or invent extra people. No typography, letters, labels, frame, game UI, logos or watermark. This is a stylistic adaptation of this specific supplied photo. One portrait only. John McCarthy in the supplied 2006 outdoor portrait: preserve the very distinctive thick black glasses, fluffy white hair, full long white beard, three-quarter angle toward image right and checked shirt. Simplify the distant outdoor background to pale neutral paper; keep the facial silhouette and beard shape faithful.",
+      "tool_output_file": "exec-0bd4ae62-4abc-43da-bd6a-d6f73b2cb5a6.png"
+    },
+    {
+      "name": "lecun",
+      "file": "content/portraits/lecun.png",
+      "source_file": "~/Documents/filegnos-original/lecun-original.jpg",
+      "source_sha256": "c4dd73df7633cf7e6af0ed84ad767d282402c63a26d7666121f1fc63f9dd564e",
+      "source_rights_record": "portrait-sources.json#/sources/lecun",
+      "prompt": "Use case: identity-preserve plus style-transfer. Asset type: a single square PNG portrait for the Filegnos encyclopedia. The attached photograph is the EDIT TARGET and sole identity reference. Convert the actual person in this photo into original early-1990s newspaper pixel art inspired by the grayscale newspapers of SimCity 2000. Preserve the subject's exact recognizable facial structure, age, hairstyle, glasses/facial hair when present, clothing and the direction/tilt of the head. Do not replace the face with a generic face or an imagined likeness, do not beautify or rejuvenate. Crop to a square head-and-shoulders bust with all hair and chin intact and a small clear margin. Replace the event background with flat pale gray paper; exclude podium logos and background lettering through the crop. Render on a logical 192x192 pixel grid with crisp stepped edges, hand-clustered pixels and restrained ordered dithering in 16 PURE NEUTRAL GRAY tones (R=G=B throughout, no sepia or color tint). Black ink to white paper, no smooth airbrush shading or blur. No added text, names, lettering, frame, logo, watermark or UI. Deliver one square image. Keep the source's side-parted dark hair, black rectangular glasses, black polo shirt and speaking expression. Preserve the three-quarter angle facing toward the viewer's right rather than turning him frontal. Crop out the lectern.",
+      "tool_output_file": "exec-60f2d106-29af-4602-9046-aa725710dfd5.png"
+    },
+    {
+      "name": "bengio",
+      "file": "content/portraits/bengio.png",
+      "source_file": "~/Documents/filegnos-original/bengio-original.jpg",
+      "source_sha256": "d16ead0e1ce529bd5cc6243e8952482d9fccbb536c8b1a9e57263452648049b0",
+      "source_rights_record": "portrait-sources.json#/sources/bengio",
+      "prompt": "Use case: identity-preserve plus style-transfer. Asset type: a single square PNG portrait for the Filegnos encyclopedia. The attached photograph is the EDIT TARGET and sole identity reference. Convert the actual person in this photo into original early-1990s newspaper pixel art inspired by the grayscale newspapers of SimCity 2000. Preserve the subject's exact recognizable facial structure, age, hairstyle, glasses/facial hair when present, clothing and the direction/tilt of the head. Do not replace the face with a generic face or an imagined likeness, do not beautify or rejuvenate. Crop to a square head-and-shoulders bust with all hair and chin intact and a small clear margin. Replace the event background with flat pale gray paper; exclude podium logos and background lettering through the crop. Render on a logical 192x192 pixel grid with crisp stepped edges, hand-clustered pixels and restrained ordered dithering in 16 PURE NEUTRAL GRAY tones (R=G=B throughout, no sepia or color tint). Black ink to white paper, no smooth airbrush shading or blur. No added text, names, lettering, frame, logo, watermark or UI. Deliver one square image. Keep the source's full swept gray hair, gray eyebrows and beard, slightly tilted head, dark blazer and patterned collared shirt. Preserve the expression and head direction; do not make a clean-shaven or younger subject.",
+      "tool_output_file": "exec-8593b238-809a-4d10-88c2-c16a71b5f5fd.png"
+    },
+    {
+      "name": "fei",
+      "file": "content/portraits/fei.png",
+      "source_file": "~/Documents/filegnos-original/fei-original.jpg",
+      "source_sha256": "462704e2846a40cc5002020250a755a4c9215a2979acbf738c85f3d65f91772e",
+      "source_rights_record": "portrait-sources.json#/sources/fei",
+      "prompt": "Use case: identity-preserve plus style-transfer. Asset type: a single square PNG portrait for the Filegnos encyclopedia. The attached photograph is the EDIT TARGET and sole identity reference. Convert the actual person in this photo into original early-1990s newspaper pixel art inspired by the grayscale newspapers of SimCity 2000. Preserve the subject's exact recognizable facial structure, age, hairstyle, glasses/facial hair when present, clothing and the direction/tilt of the head. Do not replace the face with a generic face or an imagined likeness, do not beautify or rejuvenate. Crop to a square head-and-shoulders bust with all hair and chin intact and a small clear margin. Replace the event background with flat pale gray paper; exclude podium logos and background lettering through the crop. Render on a logical 192x192 pixel grid with crisp stepped edges, hand-clustered pixels and restrained ordered dithering in 16 PURE NEUTRAL GRAY tones (R=G=B throughout, no sepia or color tint). Black ink to white paper, no smooth airbrush shading or blur. No added text, names, lettering, frame, logo, watermark or UI. Deliver one square image. Keep the source's shoulder-length side-parted dark hair, face shape, open speaking expression and slightly off-camera gaze. Preserve the dark cardigan over the round-neck patterned blouse. Crop to the head and shoulders above the lectern; no podium or institution logo.",
+      "tool_output_file": "exec-8de0c183-364f-4040-96f8-5386ca488449.png"
+    },
+    {
+      "name": "sanfilippo",
+      "file": "content/portraits/sanfilippo.png",
+      "source_file": "~/Documents/filegnos-original/sanfilippo-original.png",
+      "source_sha256": "46d632dc12b9685cd0ab2c004c8acd40ca575f36a211457e3f8b69e1648c536f",
+      "source_rights_record": "portrait-sources.json#/sources/sanfilippo",
+      "prompt": "Use case: identity-preserve plus style-transfer. Asset type: a single square PNG portrait for the Filegnos encyclopedia. The attached photograph is the EDIT TARGET and sole identity reference. Convert the actual person in this photo into original early-1990s newspaper pixel art inspired by the grayscale newspapers of SimCity 2000. Preserve the subject's exact recognizable facial structure, age, hairstyle, glasses/facial hair when present, clothing and the direction/tilt of the head. Do not replace the face with a generic face or an imagined likeness, do not beautify or rejuvenate. Crop to a square head-and-shoulders bust with all hair and chin intact and a small clear margin. Replace the event background with flat pale gray paper; exclude podium logos and background lettering through the crop. Render on a logical 192x192 pixel grid with crisp stepped edges, hand-clustered pixels and restrained ordered dithering in 16 PURE NEUTRAL GRAY tones (R=G=B throughout, no sepia or color tint). Black ink to white paper, no smooth airbrush shading or blur. No added text, names, lettering, frame, logo, watermark or UI. Deliver one square image. Keep the source's thick curly dark hair, dark rectangular glasses, short beard and moustache, plaid collared shirt over a dark T-shirt and small shirt microphone. Preserve the source's slightly downward gaze and speaking expression. Crop to the head and shoulders, excluding the hands.",
+      "tool_output_file": "exec-c9df17d6-0a35-42c1-914e-db01c7f8cd13.png"
+    }
+  ]
+}

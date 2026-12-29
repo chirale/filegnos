@@ -19,11 +19,12 @@ _LAYER_ROLES = {"model": "weights", "projector": "projector", "adapter": "adapte
 def refresh_catalog(db):
     """Update old filename rules from saved evidence without invalidating extractions."""
     version = db.execute("SELECT value FROM settings WHERE key='engine_catalog_version'").fetchone()
-    if version and version[0] == "1":
+    if version and version[0] == "2":
         return
-    db.execute("INSERT OR REPLACE INTO settings VALUES('engine_catalog_version','1')")
+    db.execute("INSERT OR REPLACE INTO settings VALUES('engine_catalog_version','2')")
     # Earlier versions matched Path.stem, so e.g. ollama.old could appear as
     # a runtime. Other names were indexed as generic binaries or scripts.
+    # Version 2 also recognizes Inco's splash CLI as an inference candidate.
     rows = db.execute(f"""
         SELECT path, mode, size, details FROM nodes WHERE kind='file' AND
           (category='inference_engine_candidate' OR

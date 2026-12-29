@@ -1,0 +1,83 @@
+OPTIONAL DEPENDENCY LICENSES
+
+Filegnos core and the standalone filegnos_client socket client use the Python
+standard library. The optional terminal interface installs its dependencies
+as separate Python distributions through the "tui" extra. Filegnos source
+and wheel distributions do not vendor these packages or their binary libraries.
+
+Direct optional dependencies
+----------------------------
+
+Textual - MIT
+  Audited version: 8.2.8
+  Source and license: https://github.com/Textualize/textual
+  https://github.com/Textualize/textual/blob/main/LICENSE
+
+Pillow - MIT-CMU
+  Audited version: 13.0.0
+  Source and license: https://github.com/python-pillow/Pillow
+  https://github.com/python-pillow/Pillow/blob/main/LICENSE
+  Separately supplied Pillow wheels also carry their own codec and font-library
+  license notices. Those binary components are not included in Filegnos.
+
+textual-image - LGPL-3.0-or-later
+  Audited version: 0.14.4
+  Author: Simon Hayessen
+  Source and license: https://github.com/lnqs/textual-image
+  https://github.com/lnqs/textual-image/blob/main/LICENSE.txt
+  This package is installed by the "tui" extra only on Python 3.12 or later.
+  It provides optional native Sixel and Kitty image rendering. Python 3.11,
+  unsupported terminals and unavailable image renderers use the Unicode path.
+
+textual-image is an LGPL dependency, not a permissively licensed dependency.
+Filegnos imports the separately installed library at runtime; it does not
+embed a private copy or restrict replacement with an interface-compatible
+modified version. The small Kitty cleanup adapter uses the library interface
+and the published terminal protocol. It does not patch the installed library
+files or distribute a fork of the library.
+
+LGPL-3.0.txt and GPL-3.0.txt are included for the optional textual-image library.
+The LGPL incorporates GPL version 3 with additional permissions. Anyone
+redistributing a combined environment or executable must preserve the applicable
+library notices, licenses and source/replacement provisions, including LGPL
+section 4. The source URLs above identify the upstream library and its releases.
+
+Audited transitive Python dependencies
+-------------------------------------
+
+Package             Version    License          Source
+rich                15.0.0     MIT              https://github.com/Textualize/rich
+markdown-it-py      4.4.0      MIT              https://github.com/executablebooks/markdown-it-py
+mdit-py-plugins     0.8.0      MIT              https://github.com/executablebooks/mdit-py-plugins
+mdurl              0.1.2      MIT              https://github.com/executablebooks/mdurl
+linkify-it-py      2.2.3      MIT              https://github.com/tsutsu3/linkify-it-py
+platformdirs       4.16.0     MIT              https://github.com/tox-dev/platformdirs
+Pygments           2.21.1     BSD-2-Clause     https://github.com/pygments/pygments
+typing_extensions  4.16.0     PSF-2.0          https://github.com/python/typing_extensions
+
+These are the versions inspected during the licensing audit, not a lockfile.
+The supported version constraints are defined in pyproject.toml. Each separately
+installed distribution supplies its own license and applicable notices; its
+upstream terms continue to govern that package.
+
+License-text provenance
+-----------------------
+
+LGPL-3.0.txt is a byte-for-byte copy of LICENSE.txt from the installed
+textual-image 0.14.4 distribution's licenses directory. It contains the complete
+GNU Lesser General Public License, version 3, dated 29 June 2007.
+Upstream source: https://github.com/lnqs/textual-image/blob/main/LICENSE.txt
+SHA-256: e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118
+
+GPL-3.0.txt was downloaded unchanged from the official GNU license URL:
+https://www.gnu.org/licenses/gpl-3.0.txt
+It contains the complete GNU General Public License, version 3,
+dated 29 June 2007.
+SHA-256: 3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986
+
+The license texts are reproduced verbatim, including their existing notices.
+Their inclusion does not relicense Filegnos-owned source code: that code remains
+under Apache-2.0, with the original SMoA notice retained separately in MIT-SMOA.txt.
+Portrait artwork has its own source rights and attribution records in
+filegnos_tui/content/portraits/SOURCES.md; this dependency notice does not replace
+those records or alter any third-party license.

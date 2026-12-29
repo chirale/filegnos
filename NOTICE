@@ -1,11 +1,29 @@
 Filegnos
 Copyright (c) 2026 chirale
 
-Filegnos is distributed under the Apache License, Version 2.0.
+Filegnos software is distributed under the Apache License, Version 2.0.
 
 This project originated as a filesystem-index prototype in SMoA
 (https://github.com/chirale/smoa), whose original code was made available
 under the MIT License. The original copyright and permission notice is
 retained in licenses/MIT-SMOA.txt.
 
+The optional terminal encyclopedia includes photographs and pixel-art
+adaptations with separate source rights: CC BY 2.0, CC BY 3.0, or CC0,
+as declared by the supplied sources. The software license does not
+replace those rights. Photograph titles, authors, copyright notices, source
+links, exact license versions and adaptation details are preserved in
+filegnos_tui/content/portraits/SOURCES.md and
+filegnos_tui/content/portrait-sources.json, and in the relevant article credits.
+
 This notice records attribution and does not modify the license terms.
+
+The optional terminal interface uses separately installed dependencies,
+including Textual (MIT), Pillow (MIT-CMU), and textual-image
+(LGPL-3.0-or-later, https://github.com/lnqs/textual-image). Native image
+rendering through textual-image is optional and requires Python 3.12 or later.
+The library remains separately replaceable and is not vendored in Filegnos.
+Dependency details and the accompanying LGPL/GPL license texts are in
+licenses/DEPENDENCIES.txt, licenses/LGPL-3.0.txt and licenses/GPL-3.0.txt.
+These notices concern the optional libraries and do not change the
+Apache-2.0 license of Filegnos-owned source code.

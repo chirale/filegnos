@@ -4,3 +4,6 @@ recursive-include docs *.md *.json
 include test_filegnos_*.py
 include tools/benchmark_filegnos.py
 include tools/check_filegnos.py tools/linux_uids.py
+recursive-include filegnos_tui *.tcss *.json *.md *.txt *.png
+exclude filegnos_tui/content/portraits/*-original.*
+exclude filegnos_tui/content/portraits/turing.png
